@@ -1,0 +1,175 @@
+﻿当前波特率 460800（AT+BAUD/BAUD_485 用例写入同值）
+AT 用例 55 条，数据流用例 7 条，100 轮，设备=COM40
+
+===== 第 1 轮 =====
+-- AT 指令 --
+  CONFIG             OK    637ms  VERSION=300071 / OUT_RATE=100.00 / BAUD=460800 / BAUD_485=46
+  VERSION            OK    159ms  +VERSION / VERSION=300071 / IMU_VERSION=64260001 / 982_VERSI
+  LWIPNET_IP         OK    614ms  IP=192.168.1.123,MASK=255.255.255.0,GW=192.168.1.1,LINK=0
+  GET_NET            OK    623ms  IP=192.168.1.123 / MASK=255.255.255.0 / GW=192.168.1.1 / DNS
+  GET_STREAM_OUT     OK    167ms  +GET_STREAM_OUT / p[34]=0 / 232:NONE / 485:NONE / NET6000:NO
+  GET_PARAM          OK    155ms  p[34]=0.000000 /  / OK
+  GET_OBD_TYPE       OK    616ms  CAN_OBD_TYPE=50.000
+  IP_SET             OK    155ms   / OK / IP=192.168.1.123
+  MASK_SET           OK    161ms   / OK / MASK=255.255.255.0
+  GW_SET             OK    159ms   / OK / GW=192.168.1.1
+  DNS_SET            OK    160ms   / OK / DNS=192.168.1.1
+  NTP_EN             OK    159ms   / OK / NTP_EN=0
+  NTP_HOST           OK    161ms   / OK / NTP_HOST=caster.example.com
+  NTP_PORT           OK    161ms   / OK / NTP_PORT=2101
+  NTP_MNT            OK    160ms   / OK / NTP_MNT=MOUNT
+  NTP_USER           OK    160ms   / OK / NTP_USER=user
+  NTP_PASS           OK    159ms   / OK / NTP_PASS=pass
+  OUTRATE            OK      9ms   / OK
+  SETNO              OK     10ms   / OK
+  CAN_BAUD           OK    614ms  CAN_BAUD=500
+  CANFD_BAUD         OK    611ms  CANFD_BAUD=2000
+  CAN_MODE           OK      6ms   / OK
+  CAN_TERM           OK    614ms  CAN_TERM=0
+  CAN_GGA            OK    611ms  CAN_GGA=0
+  CAN_TX_DIS         OK    608ms  CAN_TX_DIS=0
+  SET_OBD_TYPE       OK    158ms   / OK / CAN_OBD_TYPE=50.000
+  PARAM              OK    613ms  p[34]=33.000000
+  IMU_AXIS_CONFIG    OK      6ms   / OK
+  BAUD               OK    619ms  BAUD=460800.000
+  BAUD_485           OK    616ms  BAUD_485=460800.000
+  SAVE               OK     14ms   / OK
+  CLUB_VECTOR        OK    620ms  GPS_POS_X=1.400,GPS_POS_Y=-0.420,GPS_POS_Z=-1.820
+  OD_VECTOR          OK    617ms  ODO_POS_X=-0.400,ODO_POS_Y=-0.200,ODO_POS_Z=0.280
+  PROJ_VECTOR        OK    611ms  PROJ_POS_X=1.400,PROJ_POS_Y=-0.420,PROJ_POS_Z=-1.820
+  RTK_ANGLE          OK    620ms  ANGLE=0.000
+  ALIGN_VEL          OK     11ms   / OK
+  WHEEL_BASE         OK    614ms  WHEEL_BASE=2.500
+  LEVER_ARM_ENABLE   OK      5ms   / OK
+  LPCF               OK     10ms   / OK
+  USE_GNSS_HEADING   OK     10ms   / OK
+  POS_SMOOTH         OK     10ms   / OK
+  LOW_SPEED_MODE     OK     10ms   / OK
+  GNSS_ROBUST        OK     10ms   / OK
+  USE_NHC            OK      9ms   / OK
+  GHC_R              OK     10ms   / OK
+  GPOS_R             OK     10ms   / OK
+  GVEL_R             OK     11ms   / OK
+  ZUPT_R             OK     10ms   / OK
+  NHC_R              OK     10ms   / OK
+  ODO_R              OK     10ms   / OK
+  ZARU_R             OK     10ms   / OK
+  POSTPRO_MODE       OK     10ms   / OK
+  RESET              OK     10ms   / OK
+  START_INIT         OK     11ms   / OK
+  EST_GNSS_ANGLE     OK     10ms   / OK
+-- 数据流 --
+  STREAM_NAV         OK   帧 101，CRC 错 0，实测 101 Hz，帧长 0x005E
+  STREAM_NAV_APPEND  OK   帧 102，CRC 错 0，实测 102 Hz，帧长 0x008D
+  STREAM_DEBUG       OK   帧 242，CRC 错 0，实测 242 Hz
+  STREAM_GGA         OK   GGA 语句 1 条，实测 1.0 Hz
+  STREAM_RMC         OK   RMC 语句 1 条，实测 1.0 Hz
+  STREAM_VTG         OK   VTG 语句 1 条，实测 1.0 Hz
+  STREAM_HDT         OK   HDT 语句 1 条，实测 1.0 Hz
+-- P34 位表 --
+  P34_1        232 NMEA       回读=NMEA       实测=NMEA 3 条           OK
+  P34_2        232 HEX        回读=HEX        实测=AA55 帧 244         OK
+  P34_4        232 NAV        回读=NAV        实测=0x0166 102 帧       OK
+  P34_8        232 NAV_APPEND 回读=NAV_APPEND 实测=0x0167 101 帧       OK
+  P34_16       485 NMEA       回读=NMEA       实测=（该端口未接，仅校验配置）      OK
+  P34_32       485 HEX        回读=HEX        实测=（该端口未接，仅校验配置）      OK
+  P34_64       485 NAV        回读=NAV        实测=（该端口未接，仅校验配置）      OK
+  P34_128      485 NAV_APPEND 回读=NAV_APPEND 实测=（该端口未接，仅校验配置）      OK
+  P34_256      NET6000 NMEA   回读=NMEA       实测=（该端口未接，仅校验配置）      OK
+  P34_512      NET6000 HEX    回读=HEX        实测=（该端口未接，仅校验配置）      OK
+  P34_1024     NET6000 NAV    回读=NAV        实测=（该端口未接，仅校验配置）      OK
+  P34_2048     NET6000 NAV_APPEND 回读=NAV_APPEND 实测=（该端口未接，仅校验配置）      OK
+  P34_4096     NET6100 NMEA   回读=NMEA       实测=（该端口未接，仅校验配置）      OK
+  P34_8192     NET6100 HEX    回读=HEX        实测=（该端口未接，仅校验配置）      OK
+  P34_16384    NET6100 NAV    回读=NAV        实测=（该端口未接，仅校验配置）      OK
+  P34_32768    NET6100 NAV_APPEND 回读=NAV_APPEND 实测=（该端口未接，仅校验配置）      OK
+  [复位] 发送 0x0009 二进制帧 …
+  应答: STM32MCU_UPLOAD 800013U
+  等待设备重启并重连（12 s）…
+  重连: 460800 波特率
+
+===== 第 2 轮 =====
+-- AT 指令 --
+  CONFIG             OK    639ms  VERSION=300071 / OUT_RATE=100.00 / BAUD=460800 / BAUD_485=46
+  VERSION            OK    167ms  +VERSION / VERSION=300071 / IMU_VERSION=64260001 / 982_VERSI
+  LWIPNET_IP         OK    612ms  IP=192.168.1.123,MASK=255.255.255.0,GW=192.168.1.1,LINK=0
+  GET_NET            OK    623ms  IP=192.168.1.123 / MASK=255.255.255.0 / GW=192.168.1.1 / DNS
+  GET_STREAM_OUT     OK    166ms  +GET_STREAM_OUT / p[34]=33 / 232:NMEA / 485:HEX / NET6000:NO
+  GET_PARAM          OK    156ms  p[34]=33.000000 /  / OK
+  GET_OBD_TYPE       OK    619ms  CAN_OBD_TYPE=50.000
+  IP_SET             OK    160ms   / OK / IP=192.168.1.123
+  MASK_SET           OK    161ms   / OK / MASK=255.255.255.0
+  GW_SET             OK    158ms   / OK / GW=192.168.1.1
+  DNS_SET            OK    162ms   / OK / DNS=192.168.1.1
+  NTP_EN             OK    159ms   / OK / NTP_EN=0
+  NTP_HOST           OK    161ms   / OK / NTP_HOST=caster.example.com
+  NTP_PORT           OK    161ms   / OK / NTP_PORT=2101
+  NTP_MNT            OK    159ms   / OK / NTP_MNT=MOUNT
+  NTP_USER           OK    158ms   / OK / NTP_USER=user
+  NTP_PASS           OK    162ms   / OK / NTP_PASS=pass
+  OUTRATE            OK      7ms   / OK
+  SETNO              OK     10ms   / OK
+  CAN_BAUD           OK    616ms  CAN_BAUD=500
+  CANFD_BAUD         OK    609ms  CANFD_BAUD=2000
+  CAN_MODE           OK      4ms   / OK
+  CAN_TERM           OK    617ms  CAN_TERM=0
+  CAN_GGA            OK    610ms  CAN_GGA=0
+  CAN_TX_DIS         OK    609ms  CAN_TX_DIS=0
+  SET_OBD_TYPE       OK    156ms   / OK / CAN_OBD_TYPE=50.000
+  PARAM              OK    616ms  p[34]=33.000000
+  IMU_AXIS_CONFIG    OK     12ms   / OK
+  BAUD               OK    617ms  BAUD=460800.000
+  BAUD_485           OK    616ms  BAUD_485=460800.000
+  SAVE               OK     18ms   / OK
+  CLUB_VECTOR        OK    617ms  GPS_POS_X=1.400,GPS_POS_Y=-0.420,GPS_POS_Z=-1.820
+  OD_VECTOR          OK    620ms  ODO_POS_X=-0.400,ODO_POS_Y=-0.200,ODO_POS_Z=0.280
+  PROJ_VECTOR        OK    619ms  PROJ_POS_X=1.400,PROJ_POS_Y=-0.420,PROJ_POS_Z=-1.820
+  RTK_ANGLE          OK    610ms  ANGLE=0.000
+  ALIGN_VEL          OK      4ms   / OK
+  WHEEL_BASE         OK    616ms  WHEEL_BASE=2.500
+  LEVER_ARM_ENABLE   OK      3ms   / OK
+  LPCF               OK      9ms   / OK
+  USE_GNSS_HEADING   OK     10ms   / OK
+  POS_SMOOTH         OK     11ms   / OK
+  LOW_SPEED_MODE     OK     10ms   / OK
+  GNSS_ROBUST        OK     10ms   / OK
+  USE_NHC            OK     10ms   / OK
+  GHC_R              OK      9ms   / OK
+  GPOS_R             OK     11ms   / OK
+  GVEL_R             OK      9ms   / OK
+  ZUPT_R             OK     11ms   / OK
+  NHC_R              OK     10ms   / OK
+  ODO_R              OK     10ms   / OK
+  ZARU_R             OK     10ms   / OK
+  POSTPRO_MODE       OK     10ms   / OK
+  RESET              OK     10ms   / OK
+  START_INIT         OK     10ms   / OK
+  EST_GNSS_ANGLE     OK     10ms   / OK
+-- 数据流 --
+  STREAM_NAV         OK   帧 102，CRC 错 0，实测 102 Hz，帧长 0x005E
+  STREAM_NAV_APPEND  OK   帧 102，CRC 错 0，实测 102 Hz，帧长 0x008D
+  STREAM_DEBUG       OK   帧 243，CRC 错 0，实测 243 Hz
+  STREAM_GGA         OK   GGA 语句 1 条，实测 1.0 Hz
+  STREAM_RMC         OK   RMC 语句 1 条，实测 1.0 Hz
+  STREAM_VTG         OK   VTG 语句 1 条，实测 1.0 Hz
+  STREAM_HDT         OK   HDT 语句 1 条，实测 1.0 Hz
+-- P34 位表 --
+  P34_1        232 NMEA       回读=NMEA       实测=NMEA 3 条           OK
+  P34_2        232 HEX        回读=HEX        实测=AA55 帧 242         OK
+  P34_4        232 NAV        回读=NAV        实测=0x0166 101 帧       OK
+  P34_8        232 NAV_APPEND 回读=NAV_APPEND 实测=0x0167 101 帧       OK
+  P34_16       485 NMEA       回读=NMEA       实测=（该端口未接，仅校验配置）      OK
+  P34_32       485 HEX        回读=HEX        实测=（该端口未接，仅校验配置）      OK
+  P34_64       485 NAV        回读=NAV        实测=（该端口未接，仅校验配置）      OK
+  P34_128      485 NAV_APPEND 回读=NAV_APPEND 实测=（该端口未接，仅校验配置）      OK
+  P34_256      NET6000 NMEA   回读=NMEA       实测=（该端口未接，仅校验配置）      OK
+  P34_512      NET6000 HEX    回读=HEX        实测=（该端口未接，仅校验配置）      OK
+  P34_1024     NET6000 NAV    回读=NAV        实测=（该端口未接，仅校验配置）      OK
+  P34_2048     NET6000 NAV_APPEND 回读=NAV_APPEND 实测=（该端口未接，仅校验配置）      OK
+  P34_4096     NET6100 NMEA   回读=NMEA       实测=（该端口未接，仅校验配置）      OK
+  P34_8192     NET6100 HEX    回读=HEX        实测=（该端口未接，仅校验配置）      OK
+  P34_16384    NET6100 NAV    回读=NAV        实测=（该端口未接，仅校验配置）      OK
+  P34_32768    NET6100 NAV_APPEND 回读=NAV_APPEND 实测=（该端口未接，仅校验配置）      OK
+  [复位] 发送 0x0009 二进制帧 …
+  应答: STM32MCU_UPLOAD 800013U
+  等待设备重启并重连（12 s）…

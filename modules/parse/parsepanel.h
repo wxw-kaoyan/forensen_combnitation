@@ -41,6 +41,18 @@ private:
                                const QByteArray &rawData,
                                const QString &filePath);
 
+    // ── 导出分流（onExportClicked 的各分支）──
+    void exportAimrtBags();
+    void exportKaixinCsv();
+    // 按帧 ID 列表拆分导出多个 CSV（DEBUG / 614E-B / 原极CAN / 原极CAN调试共用）
+    void exportGroupedFrames(const QString &dialogTitle,
+                             const QString &emptyHint,
+                             const QList<ProtocolID> &pids,
+                             const QList<QString> &names,
+                             QString (*headerFn)(ProtocolID),
+                             QString (*formatFn)(ProtocolID, const ParsedFrame &));
+    void exportDefaultText();
+
     Ui::ParsePanel *ui;
     QByteArray       m_rawData;
     QString          m_filePath;
@@ -51,6 +63,7 @@ private:
     bool             m_cachedHasCsv = false;  // 当前解析结果是否为 CSV
     QList<int>       m_comboToParser;  // 下拉项索引 → 工厂解析器索引（分类头/占位项为 -1）
     bool m_parsing = false;
+    bool m_recoveredFromText = false;   // 本次加载是否还原了「文本化保存」的日志
 };
 
 #endif // PARSEPANEL_H

@@ -1,4 +1,5 @@
 #include "modules/parse/parser/core/frameparser.h"
+#include "modules/parse/parser/core/byteorder.h"
 
 // ==================== CRC32 (IEEE 802.3, init=1, 不含帧头) ====================
 
@@ -21,14 +22,14 @@ uint32_t FrameParser::computeCrc32(const uint8_t *data, int len)
         0x4369E96A,0x346ED9FC,0xAD678846,0xDA60B8D0,0x44042D73,0x33031DE5,0xAA0A4C5F,0xDD0D7CC9,
         0x5005713C,0x270241AA,0xBE0B1010,0xC90C2086,0x5768B525,0x206F85B3,0xB966D409,0xCE61E49F,
         0x5EDEF90E,0x29D9C998,0xB0D09822,0xC7D7A8B4,0x59B33D17,0x2EB40D81,0xB7BD5C3B,0xC0BA6CAD,
-        0xEDB88320,0x9ABFB3B6,0x03B6B20C,0x74B1D29A,0xEAD54739,0x9DD277AF,0x04DB2615,0x73DC1683,
+        0xEDB88320,0x9ABFB3B6,0x03B6E20C,0x74B1D29A,0xEAD54739,0x9DD277AF,0x04DB2615,0x73DC1683,
         0xE3630B12,0x94643B84,0x0D6D6A3E,0x7A6A5AA8,0xE40ECF0B,0x9309FF9D,0x0A00AE27,0x7D079EB1,
         0xF00F9344,0x8708A3D2,0x1E01F268,0x6906C2FE,0xF762575D,0x806567CB,0x196C3671,0x6E6B06E7,
         0xFED41B76,0x89D32BE0,0x10DA7A5A,0x67DD4ACC,0xF9B9DF6F,0x8EBEEFF9,0x17B7BE43,0x60B08ED5,
         0xD6D6A3E8,0xA1D1937E,0x38D8C2C4,0x4FDFF252,0xD1BB67F1,0xA6BC5767,0x3FB506DD,0x48B2364B,
         0xD80D2BDA,0xAF0A1B4C,0x36034AF6,0x41047A60,0xDF60EFC3,0xA867DF55,0x316E8EEF,0x4669BE79,
         0xCB61B38C,0xBC66831A,0x256FD2A0,0x5268E236,0xCC0C7795,0xBB0B4703,0x220216B9,0x5505262F,
-        0xC5BA3BBE,0xB2BD0B28,0x2BB45A92,0x5CB30A04,0xC2D7FFA7,0xB5D0CF31,0x2CD99E8B,0x5BDEAE1D,
+        0xC5BA3BBE,0xB2BD0B28,0x2BB45A92,0x5CB36A04,0xC2D7FFA7,0xB5D0CF31,0x2CD99E8B,0x5BDEAE1D,
         0x9B64C2B0,0xEC63F226,0x756AA39C,0x026D930A,0x9C0906A9,0xEB0E363F,0x72076785,0x05005713,
         0x95BF4A82,0xE2B87A14,0x7BB12BAE,0x0CB61B38,0x92D28E9B,0xE5D5BE0D,0x7CDCEFB7,0x0BDBDF21,
         0x86D3D2D4,0xF1D4E242,0x68DDB3F8,0x1FDA836E,0x81BE16CD,0xF6B9265B,0x6FB077E1,0x18B74777,
@@ -316,17 +317,17 @@ void FrameParser::parseNavAppend(const uint8_t *p, NavAppendData &out)
     out.gnssPosType    = p[114];
     out.gnssTrackAngle = readFloatLE(p + 115);
     out.numSVsMain     = p[119];
-    out.hdop           = p[120];
-    out.diffAge        = p[121];
-    out.dualWeekMs     = readU32LE(p + 122);
-    out.dualPosType    = p[126];
-    out.numSVsSlave    = p[127];
-    out.dualHeading    = readFloatLE(p + 128);
-    out.statusBits     = readU16LE(p + 132);
-    out.naviStatus     = p[134];
-    out.reserved[0]    = p[135];
-    out.reserved[1]    = p[136];
-    out.reserved[2]    = p[137];
+    out.hdop           = readFloatLE(p + 120);   // 新固件：HDOP 由 u8 改为 f32，其后整体 +3
+    out.diffAge        = p[124];
+    out.dualWeekMs     = readU32LE(p + 125);
+    out.dualPosType    = p[129];
+    out.numSVsSlave    = p[130];
+    out.dualHeading    = readFloatLE(p + 131);
+    out.statusBits     = readU16LE(p + 135);
+    out.naviStatus     = p[137];
+    out.reserved[0]    = p[138];
+    out.reserved[1]    = p[139];
+    out.reserved[2]    = p[140];
 }
 
 void FrameParser::parseTiltMeasure(const uint8_t *p, TiltMeasure &out)
@@ -647,41 +648,34 @@ void FrameParser::parseEb614Kf(const uint8_t *p, Eb614KfData &out)
     out.itow = readU32LE(p + 204);
 }
 
-// ==================== 字节序读工具 (小端) ====================
+// ==================== 字节序读工具 (小端，实现见 byteorder.h) ====================
 
 float FrameParser::readFloatLE(const uint8_t *p)
 {
-    float v;
-    std::memcpy(&v, p, 4);
-    return v;
+    return byteorder::f32le(p);
 }
 
 double FrameParser::readDoubleLE(const uint8_t *p)
 {
-    double v;
-    std::memcpy(&v, p, 8);
-    return v;
+    return byteorder::f64le(p);
 }
 
 uint16_t FrameParser::readU16LE(const uint8_t *p)
 {
-    return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
+    return byteorder::u16le(p);
 }
 
 uint32_t FrameParser::readU32LE(const uint8_t *p)
 {
-    return static_cast<uint32_t>(p[0]) |
-           (static_cast<uint32_t>(p[1]) << 8) |
-           (static_cast<uint32_t>(p[2]) << 16) |
-           (static_cast<uint32_t>(p[3]) << 24);
+    return byteorder::u32le(p);
 }
 
 int32_t FrameParser::readI32LE(const uint8_t *p)
 {
-    return static_cast<int32_t>(readU32LE(p));
+    return byteorder::i32le(p);
 }
 
 int16_t FrameParser::readI16LE(const uint8_t *p)
 {
-    return static_cast<int16_t>(readU16LE(p));
+    return byteorder::i16le(p);
 }

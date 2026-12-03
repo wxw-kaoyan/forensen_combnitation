@@ -48,7 +48,7 @@
 class TxCanParser : public ParserBase
 {
 public:
-    QString buttonLabel() const override { return QStringLiteral("同星CAN-IMU"); }
+    QString buttonLabel() const override { return QStringLiteral("原极CAN协议"); }
     QString category() const override { return QStringLiteral("CAN RTK"); }
     ProtocolID protocolId() const override { return ProtocolID::Tx_Gyro; }
 
@@ -141,7 +141,7 @@ public:
                 "raw_x,raw_y,raw_z\n");
         case ProtocolID::Tx_Sec:
             return QStringLiteral(
-                "时间(s),帧ID,周内秒(ms),估计天线安装偏差角(raw),速度方向,预留\n");
+                "时间(s),帧ID,周内秒(ms),估计天线安装偏差角(raw),速度方向(1前进/-1后退),预留,方向值\n");
         case ProtocolID::Tx_Pos:
             return QStringLiteral(
                 "时间(s),帧ID,经度(deg),纬度(deg),lon_raw,lat_raw\n");
@@ -193,11 +193,12 @@ public:
         }
         case ProtocolID::Tx_Sec: {
             const auto &d = f.txSec;
-            return QStringLiteral("%1,0x%2,%3,%4,%5,%6\n")
+            return QStringLiteral("%1,0x%2,%3,%4,%5,%6,%7\n")
                 .arg(d.ascTime, 0, 'f', 6)
                 .arg(f.frameId, 4, 16, QLatin1Char('0'))
                 .arg(d.weekMs).arg(d.antBiasRaw)
-                .arg(d.velDirection).arg(d.reserved);
+                .arg(txVelDirText(d.velDirection))
+                .arg(d.reserved).arg(int(d.velDirection));
         }
         case ProtocolID::Tx_Pos: {
             const auto &d = f.txPos;
@@ -513,7 +514,8 @@ private:
         return v;
     }
 
-    // 表14 高程 (椭球高, int32/1e7) + 周内秒
+    // 表14 高程 (椭球高) + 周内秒
+    // 实测 raw/1000 得 m（协议文档写 /1e7 与实际数据不符，见 protocoldefs.h 说明）
     static TxHeightData decodeHeight(const uint8_t d[8], double ts)
     {
         TxHeightData v;
@@ -521,7 +523,7 @@ private:
         v.ascTime   = ts;
         v.heightRaw = static_cast<int32_t>(u32(d));
         v.weekMs    = u32(d + 4);
-        v.height    = v.heightRaw / 1e7;
+        v.height    = v.heightRaw / 1000.0;
         return v;
     }
 

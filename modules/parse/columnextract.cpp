@@ -18,6 +18,8 @@
 #include <QtConcurrent/QtConcurrent>
 #include <QFutureWatcher>
 #include <QApplication>
+#include <QProcess>
+#include <QTemporaryDir>
 
 #include <algorithm>
 #include <cmath>
@@ -148,18 +150,142 @@ void unwrapTimeColumn(QVector<double> &times)
     }
 }
 
+// ── Excel 文件扩展名（.xlsx/.xls/.xlsm/.xlsb 都算） ──
+static bool isExcelExtension(const QString &path)
+{
+    const QString ext = QFileInfo(path).suffix().toLower();
+    return ext == "xlsx" || ext == "xls" || ext == "xlsm" || ext == "xlsb";
+}
+
+// ── 用 PowerShell + Excel COM 把 Excel 文件读成 tab 分隔文本 ──
+// 两个关键点：
+//   1) 结果写临时文件而不是 stdout —— PowerShell 在被重定向时会给输出套一层
+//      CLIXML（首行 "#< CLIXML"，末尾 "<Objs ...>"），直接读 stdout 会把表头污染成
+//      "#< CLIXML"，数据全部错位（表现为"加载了但什么都没显示"）。
+//   2) 用 UsedRange.Value2 一次性取二维数组（1-based），比逐格读 .Text 快数百倍，
+//      避免大表逐格 COM 往返导致长时间"没反应"。
+static QByteArray readExcelAsTabText(const QString &path, QString *errorOut)
+{
+    QTemporaryDir tmpDir;
+    if (!tmpDir.isValid()) {
+        if (errorOut) *errorOut = QStringLiteral("无法创建临时目录");
+        return {};
+    }
+    const QString outPath = tmpDir.filePath(QStringLiteral("excel_dump.txt"));
+
+    QString inPs  = QFileInfo(path).absoluteFilePath();
+    QString outPs = outPath;
+    // PowerShell 单引号字符串里 '' 表示一个字面单引号
+    inPs.replace('\'', "''");
+    outPs.replace('\'', "''");
+
+    // 用 __IN__ / __OUT__ 占位再 replace，避免 QString::arg 对路径中 '%' 的误解析
+    QString psScript = QStringLiteral(
+        "$ErrorActionPreference='Stop'; "
+        "$e=New-Object -ComObject Excel.Application; "
+        "$e.Visible=$false; $e.DisplayAlerts=$false; $e.AskToUpdateLinks=$false; "
+        "$sw=$null; "
+        "try{"
+        "$wb=$e.Workbooks.Open('__IN__',0,$true); "
+        "$ws=$wb.Worksheets.Item(1); "
+        "$r=$ws.UsedRange; "
+        "$rows=[int]$r.Rows.Count; $cols=[int]$r.Columns.Count; "
+        "$data=$r.Value2; "
+        "$sw=New-Object System.IO.StreamWriter('__OUT__',$false,(New-Object System.Text.UTF8Encoding($false))); "
+        "if($data -isnot [System.Array]){ "
+        "if($null -ne $data){$sw.WriteLine([string]$data)} "
+        "} else { "
+        "for($i=1;$i -le $rows;$i++){ "
+        "$line=New-Object System.Text.StringBuilder; "
+        "for($j=1;$j -le $cols;$j++){ "
+        "if($j -gt 1){[void]$line.Append([char]9)}; "
+        "$v=$data[$i,$j]; if($null -ne $v){[void]$line.Append([string]$v)} "
+        "}; "
+        "$sw.WriteLine($line.ToString()) "
+        "} }; "
+        "$sw.Close(); $sw=$null; "
+        "$wb.Close($false) "
+        "} finally { "
+        "if($sw){$sw.Close()}; "
+        "if($e){$e.Quit(); [System.Runtime.Interopservices.Marshal]::ReleaseComObject($e)|Out-Null} "
+        "}"
+    );
+    psScript.replace(QStringLiteral("__IN__"),  inPs);
+    psScript.replace(QStringLiteral("__OUT__"), outPs);
+
+    // 将脚本编码为 UTF-16LE（无 BOM）再 Base64，配合 PowerShell -EncodedCommand
+    // QString 内部就是 UTF-16，直接 reinterpret_cast 取其字节即可（Qt 在 Windows 上默认 LE）
+    const QByteArray pureUtf16 = QByteArray::fromRawData(
+        reinterpret_cast<const char *>(psScript.constData()),
+        psScript.size() * sizeof(QChar));
+    const QString encodedCmd = QString::fromLatin1(pureUtf16.toBase64());
+
+    QProcess proc;
+    proc.setProgram(QStringLiteral("powershell"));
+    proc.setArguments({
+        QStringLiteral("-NoProfile"),
+        QStringLiteral("-NonInteractive"),
+        QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
+        QStringLiteral("-EncodedCommand"), encodedCmd,
+    });
+    // GUI 程序启动控制台子进程默认会闪出一个黑窗，用 CREATE_NO_WINDOW 隐藏
+#ifdef Q_OS_WIN
+    proc.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) {
+        args->flags |= 0x08000000;   // CREATE_NO_WINDOW
+    });
+#endif
+
+    proc.start();
+    if (!proc.waitForFinished(120000)) {   // 大 Excel 首次启动 COM 可能要十几秒，留足余量
+        proc.kill();
+        if (errorOut) *errorOut = QStringLiteral("Excel 读取超时（文件过大或 Excel 正在弹窗）");
+        return {};
+    }
+
+    if (proc.exitCode() != 0) {
+        if (errorOut) {
+            const QByteArray err = proc.readAllStandardError();
+            QString msg = QString::fromLocal8Bit(err).trimmed();
+            if (msg.isEmpty())
+                msg = QStringLiteral("请确认已安装 Microsoft Excel");
+            *errorOut = QStringLiteral("Excel 读取失败：%1").arg(msg.left(200));
+        }
+        return {};
+    }
+
+    QFile outFile(outPath);
+    if (!outFile.open(QIODevice::ReadOnly)) {
+        if (errorOut) *errorOut = QStringLiteral("Excel 读取失败：未生成转换结果");
+        return {};
+    }
+    const QByteArray data = outFile.readAll();
+    outFile.close();
+    return data;
+}
+
 TextFileTable loadTextFileTable(const QString &path, int timeColumn, int maxRows)
 {
     TextFileTable t;
     t.path = path;
 
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) {
-        t.error = QStringLiteral("无法打开文件");
-        return t;
+    QByteArray raw;
+    QString excelErr;
+
+    if (isExcelExtension(path)) {
+        raw = readExcelAsTabText(path, &excelErr);
+        if (raw.isEmpty() && !excelErr.isEmpty()) {
+            t.error = excelErr;
+            return t;
+        }
+    } else {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly)) {
+            t.error = QStringLiteral("无法打开文件");
+            return t;
+        }
+        raw = f.readAll();
+        f.close();
     }
-    const QByteArray raw = f.readAll();
-    f.close();
 
     // 按内容自适应编码（UTF-8 / UTF-8 BOM / UTF-16 / GBK 等系统本地编码）
     const QString text = decodeTextBytes(raw);
@@ -389,8 +515,8 @@ void ColumnExtractDialog::addFiles()
 {
     if (m_loading) return;
     const QStringList paths = QFileDialog::getOpenFileNames(
-        this, QStringLiteral("选择文本数据文件"), QString(),
-        QStringLiteral("文本文件 (*.csv *.txt);;所有文件 (*)"));
+        this, QStringLiteral("选择数据文件"), QString(),
+        QStringLiteral("表格文件 (*.csv *.txt *.xls *.xlsx *.xlsm *.xlsb);;所有文件 (*.*)"));
     if (paths.isEmpty()) return;
     startAsyncLoad(paths);
 }

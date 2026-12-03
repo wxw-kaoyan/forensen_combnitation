@@ -16,7 +16,7 @@
 class LsNavParser : public ParserBase
 {
 public:
-    QString buttonLabel() const override { return QStringLiteral("NAVDATA_联适"); }
+    QString buttonLabel() const override { return QStringLiteral("原极CAN调试协议"); }
     QString category() const override { return QStringLiteral("CAN RTK"); }
     ProtocolID protocolId() const override { return ProtocolID::LsNav_Gps; }
 

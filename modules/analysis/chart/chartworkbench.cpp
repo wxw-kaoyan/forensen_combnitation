@@ -103,7 +103,7 @@ ChartWorkbench::ChartWorkbench(QWidget *parent)
     // ── 文件选择行 ──
     auto *fileRow = new QHBoxLayout();
     m_pathEdit = new QLineEdit(this);
-    m_pathEdit->setPlaceholderText(QStringLiteral("选择 CSV 文件（数据解析导出）"));
+    m_pathEdit->setPlaceholderText(QStringLiteral("选择 CSV / Excel 文件（.csv .txt .xls .xlsx）"));
     m_browseBtn = new QPushButton(QStringLiteral("浏览..."), this);
     fileRow->addWidget(m_pathEdit, 1);
     fileRow->addWidget(m_browseBtn);
@@ -178,8 +178,8 @@ void ChartWorkbench::setBusy(bool busy, const QString &msg)
 void ChartWorkbench::onBrowse()
 {
     const QString path = QFileDialog::getOpenFileName(
-        this, QStringLiteral("选择 CSV 文件"), QString(),
-        QStringLiteral("表格文件 (*.csv *.txt);;所有文件 (*.*)"));
+        this, QStringLiteral("选择数据文件"), QString(),
+        QStringLiteral("表格文件 (*.csv *.txt *.xls *.xlsx *.xlsm *.xlsb);;所有文件 (*.*)"));
     if (path.isEmpty()) return;
 
     m_pathEdit->setText(path);

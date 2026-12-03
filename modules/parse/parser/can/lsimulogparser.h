@@ -12,7 +12,7 @@
 class LsImuLogParser : public ParserBase
 {
 public:
-    QString buttonLabel() const override { return QStringLiteral("IMULOG_联适"); }
+    QString buttonLabel() const override { return QStringLiteral("原极CAN调试-IMULOG"); }
     QString category() const override { return QStringLiteral("CAN RTK"); }
     ProtocolID protocolId() const override { return ProtocolID::LsImuLog; }
 

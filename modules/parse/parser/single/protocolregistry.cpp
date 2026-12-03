@@ -216,7 +216,7 @@ static QList<FieldDescriptor> navAppendFields()
         {"定位状态",         [](const ParsedFrame &f) { return ParserBase::rtkStatusName(f.navAppend.gnssPosType); }},
         {"航迹角(deg)",      [](const ParsedFrame &f) { return QString::number(f.navAppend.gnssTrackAngle, 'f', 3); }},
         {"主星数",           [](const ParsedFrame &f) { return QString::number(f.navAppend.numSVsMain); }},
-        {"HDOP",             [](const ParsedFrame &f) { return QString::number(f.navAppend.hdop); }},
+        {"HDOP",             [](const ParsedFrame &f) { return QString::number(f.navAppend.hdop, 'f', 2); }},
         {"差分龄期(s)",      [](const ParsedFrame &f) { return QString::number(f.navAppend.diffAge); }},
         {"双天线周内ms",     [](const ParsedFrame &f) { return QString::number(f.navAppend.dualWeekMs); }},
         {"双天线定位",       [](const ParsedFrame &f) { return ParserBase::rtkStatusName(f.navAppend.dualPosType); }},
@@ -595,10 +595,13 @@ static QList<FieldDescriptor> a3ImuFields()
 
 // ════════════════════════════════════════════════════════════════
 //  协议注册表（所有标准帧协议）
+//  protocolRegistry() 按以下分组顺序拼接，该顺序同时决定
+//  「数据解析」下拉框的条目顺序，勿随意调整。
 // ════════════════════════════════════════════════════════════════
-const QList<ProtocolDescriptor> &protocolRegistry()
+
+static QList<ProtocolDescriptor> ahrsDescriptors()
 {
-    static const QList<ProtocolDescriptor> reg = {
+    return {
         {
             QStringLiteral("AHRS基本"),
             ProtocolID::AHRS_Basic,
@@ -653,6 +656,12 @@ const QList<ProtocolDescriptor> &protocolRegistry()
             },
             quaternionFields(),
         },
+    };
+}
+
+static QList<ProtocolDescriptor> agDescriptors()
+{
+    return {
         {
             QStringLiteral("AG数据"),
             ProtocolID::AG_Data,
@@ -742,7 +751,7 @@ const QList<ProtocolDescriptor> &protocolRegistry()
                   << ParserBase::rtkStatusName(d.gnssPosType)
                   << QString::number(d.gnssTrackAngle, 'f', 3)
                   << QString::number(d.numSVsMain)
-                  << QString::number(d.hdop)
+                  << QString::number(d.hdop, 'f', 2)
                   << QString::number(d.diffAge)
                   << QString::number(d.dualWeekMs)
                   << ParserBase::rtkStatusName(d.dualPosType)
@@ -780,6 +789,12 @@ const QList<ProtocolDescriptor> &protocolRegistry()
             },
             tiltMeasureFields(),
         },
+    };
+}
+
+static QList<ProtocolDescriptor> laserDescriptors()
+{
+    return {
         {
             QStringLiteral("激光"),
             ProtocolID::Laser,
@@ -864,6 +879,12 @@ const QList<ProtocolDescriptor> &protocolRegistry()
             },
             laserCalibFields(),
         },
+    };
+}
+
+static QList<ProtocolDescriptor> attitudeDescriptors()
+{
+    return {
         {
             QStringLiteral("姿态"),
             ProtocolID::Attitude,
@@ -898,6 +919,12 @@ const QList<ProtocolDescriptor> &protocolRegistry()
             quat614PFields(),
         },
     };
+}
+
+const QList<ProtocolDescriptor> &protocolRegistry()
+{
+    static const QList<ProtocolDescriptor> reg =
+        ahrsDescriptors() + agDescriptors() + laserDescriptors() + attitudeDescriptors();
     return reg;
 }
 
@@ -914,7 +941,7 @@ static const ProtocolDescriptor kCanRtkDescriptor = {
 
 // ── 联适 NAVDATA / IMULOG 也注册描述符（仅用于字段/CSV 查询，解析走专用解析器） ──
 static const ProtocolDescriptor kLsNavImuDescriptor = {
-    QStringLiteral("NAVDATA_联适-IMU"),
+    QStringLiteral("原极CAN调试-IMU"),
     ProtocolID::LsNav_Imu,
     false,
     QStringLiteral("GPS周内毫秒(ms),IMU周,加表X(g),加表Y(g),加表Z(g),陀螺X(deg/s),陀螺Y(deg/s),陀螺Z(deg/s),温度(C),KF初始化\n"),
@@ -922,7 +949,7 @@ static const ProtocolDescriptor kLsNavImuDescriptor = {
 };
 
 static const ProtocolDescriptor kLsNavGpsDescriptor = {
-    QStringLiteral("NAVDATA_联适-GNSS"),
+    QStringLiteral("原极CAN调试-GNSS"),
     ProtocolID::LsNav_Gps,
     false,
     QStringLiteral("GPS周内毫秒(ms),GPS周,定位类型,定位类型名,接收时刻(ms),卫星数,双频星数,纬度(deg),经度(deg),海拔(m),北向速度(m/s),东向速度(m/s),地向速度(m/s),地速(m/s),运动航向(deg),水平位置精度,垂直位置精度,水平速度精度,ll_extend,差分龄期,滤波器索引\n"),
@@ -930,7 +957,7 @@ static const ProtocolDescriptor kLsNavGpsDescriptor = {
 };
 
 static const ProtocolDescriptor kLsNavParamDescriptor = {
-    QStringLiteral("NAVDATA_联适-参数"),
+    QStringLiteral("原极CAN调试-参数"),
     ProtocolID::LsNav_Param,
     false,
     QStringLiteral("主天线杆臂X(m),主天线杆臂Y(m),主天线杆臂Z(m),RTK标记,后轮杆臂X(m),后轮杆臂Y(m),后轮杆臂Z(m),版本,重启原因\n"),
@@ -938,7 +965,7 @@ static const ProtocolDescriptor kLsNavParamDescriptor = {
 };
 
 static const ProtocolDescriptor kLsImuLogDescriptor = {
-    QStringLiteral("IMULOG_联适"),
+    QStringLiteral("原极CAN调试-IMULOG"),
     ProtocolID::LsImuLog,
     false,
     QStringLiteral("初始化状态,滤波器筛选值,初始化航向角(deg),设备状态,betpos超时间隔数,psrvel超时间隔数,ZUPT计数,动静态标记,直行计数,航向安装偏差(deg),betpos数量,陀螺Z零偏(deg/h),延迟(ms),psrvel数量,IMU静态计数,滤波器状态,重置标记位,俯仰安装偏差(deg),北向残差(m),东向残差(m),天向残差(m)\n"),
@@ -1011,8 +1038,9 @@ static QList<FieldDescriptor> txSecFields()
         {"时间(s)",           [](const ParsedFrame &f) { return QString::number(f.txSec.ascTime, 'f', 6); }},
         {"周内秒(ms)",        [](const ParsedFrame &f) { return QString::number(f.txSec.weekMs); }},
         {"估计天线安装偏差角", [](const ParsedFrame &f) { return QString::number(f.txSec.antBiasRaw); }},
-        {"速度方向",          [](const ParsedFrame &f) { return QString::number(f.txSec.velDirection); }},
+        {"速度方向",          [](const ParsedFrame &f) { return txVelDirText(f.txSec.velDirection); }},
         {"预留",              [](const ParsedFrame &f) { return QString::number(f.txSec.reserved); }},
+        {"方向值",            [](const ParsedFrame &f) { return QString::number(f.txSec.velDirection); }},
     };
 }
 
@@ -1049,7 +1077,7 @@ static QList<FieldDescriptor> txVelFields()
 }
 
 static const ProtocolDescriptor kTxAttDescriptor = {
-    QStringLiteral("同星CAN-姿态"),
+    QStringLiteral("原极CAN-姿态"),
     ProtocolID::Tx_Att,
     false,
     QStringLiteral("时间(s),帧ID,横滚角(deg),俯仰角(deg),航向角(deg),航迹角(deg),raw_roll,raw_pitch,raw_yaw,raw_track\n"),
@@ -1057,7 +1085,7 @@ static const ProtocolDescriptor kTxAttDescriptor = {
 };
 
 static const ProtocolDescriptor kTxGyroDescriptor = {
-    QStringLiteral("同星CAN-陀螺"),
+    QStringLiteral("原极CAN-陀螺"),
     ProtocolID::Tx_Gyro,
     false,
     QStringLiteral("时间(s),帧ID,gyro_x(deg/s),gyro_y(deg/s),gyro_z(deg/s),预留,raw_x,raw_y,raw_z\n"),
@@ -1065,7 +1093,7 @@ static const ProtocolDescriptor kTxGyroDescriptor = {
 };
 
 static const ProtocolDescriptor kTxAccelDescriptor = {
-    QStringLiteral("同星CAN-加表"),
+    QStringLiteral("原极CAN-加表"),
     ProtocolID::Tx_Accel,
     false,
     QStringLiteral("时间(s),帧ID,acc_x(g),acc_y(g),acc_z(g),状态位,RTK板卡有效,PPS有效,前轮转角有效,前轮陀螺有效,RTK固定解,RTK定向固定解,航向已初始化,raw_x,raw_y,raw_z\n"),
@@ -1073,15 +1101,15 @@ static const ProtocolDescriptor kTxAccelDescriptor = {
 };
 
 static const ProtocolDescriptor kTxSecDescriptor = {
-    QStringLiteral("同星CAN-周内秒"),
+    QStringLiteral("原极CAN-周内秒"),
     ProtocolID::Tx_Sec,
     false,
-    QStringLiteral("时间(s),帧ID,周内秒(ms),估计天线安装偏差角(raw),速度方向,预留\n"),
+    QStringLiteral("时间(s),帧ID,周内秒(ms),估计天线安装偏差角(raw),速度方向(1前进/-1后退),预留,方向值\n"),
     {}, {}, txSecFields(),
 };
 
 static const ProtocolDescriptor kTxPosDescriptor = {
-    QStringLiteral("同星CAN-经纬度"),
+    QStringLiteral("原极CAN-经纬度"),
     ProtocolID::Tx_Pos,
     false,
     QStringLiteral("时间(s),帧ID,经度(deg),纬度(deg),lon_raw,lat_raw\n"),
@@ -1089,7 +1117,7 @@ static const ProtocolDescriptor kTxPosDescriptor = {
 };
 
 static const ProtocolDescriptor kTxHeightDescriptor = {
-    QStringLiteral("同星CAN-高程"),
+    QStringLiteral("原极CAN-高程"),
     ProtocolID::Tx_Height,
     false,
     QStringLiteral("时间(s),帧ID,椭球高(m),周内秒(ms),height_raw\n"),
@@ -1097,33 +1125,34 @@ static const ProtocolDescriptor kTxHeightDescriptor = {
 };
 
 static const ProtocolDescriptor kTxVelDescriptor = {
-    QStringLiteral("同星CAN-速度"),
+    QStringLiteral("原极CAN-速度"),
     ProtocolID::Tx_Vel,
     false,
     QStringLiteral("时间(s),帧ID,北向速度(m/s),东向速度(m/s),地向速度(m/s),地速(m/s),raw_n,raw_e,raw_d,raw_g\n"),
     {}, {}, txVelFields(),
 };
 
+// 仅用于字段/CSV 查询的协议（解析走各自专用解析器，不出现在下拉框）
+static const QList<ProtocolDescriptor> &queryOnlyDescriptors()
+{
+    static const QList<ProtocolDescriptor> list = {
+        kCanRtkDescriptor,
+        kLsNavImuDescriptor, kLsNavGpsDescriptor, kLsNavParamDescriptor, kLsImuLogDescriptor,
+        kNovatelBestPosDescriptor, kNovatelPsrVelDescriptor, kA3ImuDescriptor,
+        kTxAttDescriptor, kTxGyroDescriptor, kTxAccelDescriptor, kTxSecDescriptor,
+        kTxPosDescriptor, kTxHeightDescriptor, kTxVelDescriptor,
+    };
+    return list;
+}
+
 const ProtocolDescriptor *findProtocol(ProtocolID pid)
 {
     for (const auto &d : protocolRegistry()) {
         if (d.pid == pid) return &d;
     }
-    if (pid == ProtocolID::Can_RTK)  return &kCanRtkDescriptor;
-    if (pid == ProtocolID::LsNav_Imu)   return &kLsNavImuDescriptor;
-    if (pid == ProtocolID::LsNav_Gps)   return &kLsNavGpsDescriptor;
-    if (pid == ProtocolID::LsNav_Param) return &kLsNavParamDescriptor;
-    if (pid == ProtocolID::LsImuLog)    return &kLsImuLogDescriptor;
-    if (pid == ProtocolID::Novatel_BestPos) return &kNovatelBestPosDescriptor;
-    if (pid == ProtocolID::Novatel_PsrVel)  return &kNovatelPsrVelDescriptor;
-    if (pid == ProtocolID::A3_Imu)          return &kA3ImuDescriptor;
-    if (pid == ProtocolID::Tx_Att)          return &kTxAttDescriptor;
-    if (pid == ProtocolID::Tx_Gyro)         return &kTxGyroDescriptor;
-    if (pid == ProtocolID::Tx_Accel)        return &kTxAccelDescriptor;
-    if (pid == ProtocolID::Tx_Sec)          return &kTxSecDescriptor;
-    if (pid == ProtocolID::Tx_Pos)          return &kTxPosDescriptor;
-    if (pid == ProtocolID::Tx_Height)       return &kTxHeightDescriptor;
-    if (pid == ProtocolID::Tx_Vel)          return &kTxVelDescriptor;
+    for (const auto &d : queryOnlyDescriptors()) {
+        if (d.pid == pid) return &d;
+    }
     return nullptr;
 }
 

@@ -5,6 +5,18 @@
 #include <QString>
 #include <QStringList>
 
+// ════════════════════════════════════════════════════════════════
+//  protocoldefs.h — 解析层公共数据模型（只定义、无实现）
+//  阅读顺序：
+//    1) ProtocolID 枚举
+//    2) 帧头 / 长度 / CRC 常量
+//    3) 各协议 payload 结构体（AA55 → 调试流 → CAN → 串口定长 → 诺瓦泰）
+//    4) ParsedFrame（按 ProtocolID 复用同一 union）
+//    5) RTCM 3.x 帧定义
+//    6) 内联辅助：resolveProtocolID / protocolName / 状态字翻译
+//  文档：modules/parse/架构说明.md §4.1
+// ════════════════════════════════════════════════════════════════
+
 // ── 帧 ID 枚举 ──
 enum class ProtocolID : uint16_t {
     AHRS_Basic       = 0x0002,  // AHRS 基本模式 (payload 44B)
@@ -12,7 +24,7 @@ enum class ProtocolID : uint16_t {
     Quaternion       = 0x0023,  // 四元数模式     (payload 53B)
     AG_Data          = 0x0156,  // AG 数据        (payload 50B)
     FusionResult     = 0x0166,  // 组合导航坐标系融合结果 (payload 94B)
-    Nav_Append       = 0x0167,  // 组合导航附加数据 NAV_APPEND (每帧 148B, 数据区 6~143, 校验 144~147)
+    Nav_Append       = 0x0167,  // 组合导航附加数据 NAV_APPEND (每帧 151B, payload 141B, 校验 147~150)
     TiltMeasure      = 0x8166,  // 倾斜测量      (payload 105B, 内部区分值, 线协议同0x0166)
     Laser            = 0x0146,  // 激光协议      (payload 76B)
     NanfangLaser     = 0x0140,  // 南方激光      (payload 73B, 累加和校验)
@@ -47,7 +59,7 @@ enum class ProtocolID : uint16_t {
     Tx_Accel         = 0xCD0B,  // 同星/原极 CAN 扩展帧 加表  (0x19FFCExx, g*3276.8 + 状态位)
     Tx_Sec           = 0xCD0C,  // 同星/原极 CAN 扩展帧 周内秒+安装偏差角+速度方向 (0x19FFCE9B)
     Tx_Pos           = 0xCD0D,  // 同星/原极 CAN 扩展帧 经纬度 (0x19CCFFxx, deg/1e7, int32)
-    Tx_Height        = 0xCD0E,  // 同星/原极 CAN 扩展帧 高程+周内秒 (0x19CCFF9B, /1e7, int32)
+    Tx_Height        = 0xCD0E,  // 同星/原极 CAN 扩展帧 高程+周内秒 (0x19CCFF9B, /1000, int32)
     Tx_Vel           = 0xCD0F,  // 同星/原极 CAN 扩展帧 速度 (0x19FFD2xx, cm/s)
     // ── IM19 惯性模组串口协议（《IM19 使用手册》3.1）──
     //    统一帧头 'f''m''i' + 类型字符，帧尾 'e''d'，小端，累加和校验
@@ -225,22 +237,22 @@ inline const char* protocolName(ProtocolID pid) {
         case ProtocolID::Eb614_KF:      return "614E-B-KF(0x0131)";
         case ProtocolID::Kaixin_Data:   return "凯芯数据(0x0109~0x0114)";
         case ProtocolID::Can_RTK:       return "联试_CAN981";
-        case ProtocolID::LsNav_Gps:     return "NAVDATA_联适-GNSS";
-        case ProtocolID::LsNav_Imu:     return "NAVDATA_联适-IMU";
-        case ProtocolID::LsNav_Param:   return "NAVDATA_联适-参数";
-        case ProtocolID::LsImuLog:      return "IMULOG_联适";
+        case ProtocolID::LsNav_Gps:     return "原极CAN调试-GNSS";
+        case ProtocolID::LsNav_Imu:     return "原极CAN调试-IMU";
+        case ProtocolID::LsNav_Param:   return "原极CAN调试-参数";
+        case ProtocolID::LsImuLog:      return "原极CAN调试-IMULOG";
         case ProtocolID::Novatel_BestPos: return "BESTPOS_诺瓦泰(42)";
         case ProtocolID::Aimrt_ImuBag:  return "AimRT IMU 录包(MCAP)";
         case ProtocolID::Novatel_PsrVel:  return "PSRVEL_诺瓦泰(100)";
         case ProtocolID::Epson_Imu:       return "爱普生IMU";
         case ProtocolID::Ahrs_Aa5:        return "AHRS(AA A5)";
-        case ProtocolID::Tx_Att:          return "同星CAN-姿态(0x19FFCCxx)";
-        case ProtocolID::Tx_Gyro:         return "同星CAN-陀螺(0x19FFCDxx)";
-        case ProtocolID::Tx_Accel:        return "同星CAN-加表(0x19FFCExx)";
-        case ProtocolID::Tx_Sec:          return "同星CAN-周内秒(0x19FFCE9B)";
-        case ProtocolID::Tx_Pos:          return "同星CAN-经纬度(0x19CCFFxx)";
-        case ProtocolID::Tx_Height:       return "同星CAN-高程(0x19CCFF9B)";
-        case ProtocolID::Tx_Vel:          return "同星CAN-速度(0x19FFD2xx)";
+        case ProtocolID::Tx_Att:          return "原极CAN-姿态(0x19FFCCxx)";
+        case ProtocolID::Tx_Gyro:         return "原极CAN-陀螺(0x19FFCDxx)";
+        case ProtocolID::Tx_Accel:        return "原极CAN-加表(0x19FFCExx)";
+        case ProtocolID::Tx_Sec:          return "原极CAN-周内秒(0x19FFCE9B)";
+        case ProtocolID::Tx_Pos:          return "原极CAN-经纬度(0x19CCFFxx)";
+        case ProtocolID::Tx_Height:       return "原极CAN-高程(0x19CCFF9B)";
+        case ProtocolID::Tx_Vel:          return "原极CAN-速度(0x19FFD2xx)";
         case ProtocolID::Im19_Mems:       return "IM19-MEMS(m)";
         case ProtocolID::Im19_Gnss:       return "IM19-GNSS(g)";
         case ProtocolID::Im19_Navi:       return "IM19-NAVI(n)";
@@ -366,24 +378,25 @@ struct FusionResult {
 
 // ════════════════════════════════════════════════════════════════
 //  NAV_APPEND — 组合导航附加数据 (ID=0x0167)
-//  实测帧结构：每帧 148B，10 Hz
-//    [0]0xAA [1]0x55 [2..3]ID=0x0167 [4..5]帧长=0x008A(138)
-//    数据区 6~143（138B）  [144..147] 校验（低字节在前）
-//  数据区偏移（0 基，已用 NAV680D.dat 实测校准）：
-//     6   GPS周计数(u16)      8   GPS周内秒(u32,ms)
-//    12   纬度(double,deg)    20  经度(double,deg)
-//    28   椭球高(f32,m)
-//    32   北向速度 / 36 东向速度 / 40 地向速度 (m/s)
-//    44   横滚角 / 48 俯仰角 / 52 航向角 (deg)
-//    56   纬度标准差 / 60 经度标准差 / 64 椭球高标准差 (m)
-//    68   北向速度标准差 / 72 东向速度标准差 / 76 地向速度标准差 (m/s)
-//    80   横滚角标准差 / 84 俯仰角标准差 / 88 航向角标准差 (deg)
-//    92   加速度计 X/Y/Z (g)  104 陀螺仪 X/Y/Z (deg/s)  116 IMU温度(C)
-//   120   GNSS定位状态(u8)    121 GNSS航迹角(f32)        125 主天线卫星数(u8)
-//   126   GNSS HDOP(u8)       127 差分龄期(u8)           128 双天线定向周内毫秒(u32)
-//   132   双天线定位状态(u8)  133 副天线卫星数(u8)       134 双天线航向(f32)
-//   138   状态位(u16)         140 导航状态(u8)           141 预留(3B)
-//   144   帧级校验(u32，位于 payload 之外) = CRC32(初值1, 多项式0xEDB88320, 无最终异或, 覆盖 0~143)
+//  实测帧结构（680D Pro，COM40 实测）：每帧 151B，100 Hz
+//    [0]0xAA [1]0x55 [2..3]ID=0x0167 [4..5]帧长=0x008D(141)
+//    数据区 6~146（141B）  [147..150] 校验（低字节在前）
+//  数据区偏移（0 基，全部小端）：
+//     0   GPS周计数(u16)      2   GPS周内秒(u32,ms)
+//     6   纬度(double,deg)    14  经度(double,deg)
+//    22   椭球高(f32,m)
+//    26   北向速度 / 30 东向速度 / 34 地向速度 (m/s)
+//    38   横滚角 / 42 俯仰角 / 46 航向角 (deg)
+//    50   纬度标准差 / 54 经度标准差 / 58 椭球高标准差 (m)
+//    62   北向速度标准差 / 66 东向速度标准差 / 70 地向速度标准差 (m/s)
+//    74   横滚角标准差 / 78 俯仰角标准差 / 82 航向角标准差 (deg)
+//    86   加速度计 X/Y/Z (g)  98 陀螺仪 X/Y/Z (deg/s)  110 IMU温度(C)
+//   114   GNSS定位状态(u8)   115 GNSS航迹角(f32)      119 主天线卫星数(u8)
+//   120   GNSS HDOP(f32)     124 差分龄期(u8)         125 双天线定向周内毫秒(u32)
+//   129   双天线定位状态(u8) 130 副天线卫星数(u8)     131 双天线航向(f32)
+//   135   状态位(u16)        137 导航状态(u8)         138 预留(3B)
+//   147   帧级校验(u32，位于 payload 之外) = CRC32(初值1, 多项式0xEDB88320, 无最终异或, 覆盖 0~146)
+//  注：旧固件 HDOP 为 u8（payload 138B），现固件已改为 f32，其后的字段整体后移 3 字节。
 // ════════════════════════════════════════════════════════════════
 struct NavAppendData {
     uint16_t gpsWeek;          // GPS 周计数
@@ -412,7 +425,7 @@ struct NavAppendData {
     uint8_t  gnssPosType;      // GNSS 定位状态 0=未定位 16=单点 17=伪距差分 34=浮点 50=固定
     float    gnssTrackAngle;   // GNSS 航迹角 (deg)
     uint8_t  numSVsMain;       // 主天线卫星数
-    uint8_t  hdop;             // GNSS HDOP
+    float    hdop;             // GNSS HDOP（f32）
     uint8_t  diffAge;          // GNSS 差分龄期
     uint32_t dualWeekMs;       // 双天线 GNSS 定向周内毫秒
     uint8_t  dualPosType;      // 双天线 GNSS 定位状态
@@ -1108,6 +1121,14 @@ struct TxSecData {
     uint8_t  reserved;      // 预留
 };
 
+// 速度方向字节 → 中文（0=停止，>0=前进，<0=后退）
+inline QString txVelDirText(int8_t dir)
+{
+    if (dir > 0) return QStringLiteral("前进");
+    if (dir < 0) return QStringLiteral("后退");
+    return QStringLiteral("停止");
+}
+
 // ════════════════════════════════════════════════════════════════
 //  同星/原极 CAN 扩展帧 — 表13 经纬度 (0x19CCFFxx)
 //  字节布局: [1..4]纬度(int32) [5..8]经度(int32)，单位 deg，raw/1e7
@@ -1126,13 +1147,14 @@ struct TxPosData {
 // ════════════════════════════════════════════════════════════════
 //  同星/原极 CAN 扩展帧 — 表14 高程+周内秒 (0x19CCFF9B)
 //  字节布局: [1..4]高程(int32, 椭球高) [5..8]周内秒(int32, ms)
-//  高程单位 m，raw/1e7
+//  换算：raw/1000 得 m（协议文档写 /1e7，实测该系数得到 0.001m 量级，与数据不符，
+//        按 /1000 解码后与联适同历元海拔量级一致）
 // ════════════════════════════════════════════════════════════════
 struct TxHeightData {
     double   ascTime;    // ASC 行首时间戳 (s, 相对录制起点)
     double   height;     // 椭球高 (m)
     uint32_t weekMs;     // 周内秒 (ms)
-    int32_t  heightRaw;  // 原始值 (m*1e7)
+    int32_t  heightRaw;  // 原始值 (/1000 得 m)
 };
 
 // ════════════════════════════════════════════════════════════════

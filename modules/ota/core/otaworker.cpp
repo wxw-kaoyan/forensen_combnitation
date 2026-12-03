@@ -290,7 +290,9 @@ bool OtaWorker::waitEvent(int timeoutMs, const std::function<bool()> &cond)
         return true;
     QEventLoop loop;
     QTimer tick;
-    tick.setInterval(50);
+    // 轮询间隔直接决定每块 ACK 的识别延迟：50ms → 1ms，
+    // 64B/块的烧写速率提升约 4~6 倍（串口 115200 下一块本身只需约 6ms）
+    tick.setInterval(1);
     connect(&tick, &QTimer::timeout, &loop, [&]() {
         if (m_cancel.load() || cond())
             loop.quit();
@@ -631,7 +633,8 @@ bool OtaWorker::eraseChip()
     clearAcks();
     emit logMessage(QStringLiteral("正在擦除，最长等待 %1 秒...").arg(kEraseAckWaitMs / 1000));
     tx(OtaProtocol::buildLongCmd(OtaProtocol::CHIP_ERASE));
-    if (!sleepMs(2000))
+    // 擦除完成才回 ACK，这里只留一小段让指令发完，其余交给 ACK 等待
+    if (!sleepMs(100))
         return false;
     if (!waitEvent(kEraseAckWaitMs, [this] { return m_ackOk; })) {
         emit logMessage(QStringLiteral("擦除应答超时"));
@@ -678,8 +681,7 @@ bool OtaWorker::sendBlockWithRetry(const QByteArray &frame, uint32_t offset)
 
         clearAcks();
         tx(frame);
-        if (!sleepMs(20))
-            return false;
+        // 不再固定等 20ms：ACK 只会在设备收完本块后返回，直接等事件即可
         if (waitEvent(kBlockAckWaitMs, [this, offset] {
                 return m_gotOffsetAck && m_offsetAck == offset;
             }))
@@ -701,9 +703,9 @@ OtaWorker::CrcCheck OtaWorker::verifyCrc(uint32_t expectCrc)
 {
     clearAcks();
     const QByteArray crcCmd = OtaProtocol::buildLongCmd(OtaProtocol::GET_CRC);
-    for (int i = 0; i < 10; ++i) {
+    for (int i = 0; i < 3; ++i) {
         tx(crcCmd);
-        if (!sleepMs(20))
+        if (!sleepMs(10))
             return CrcCheck::NoAck;
     }
 
@@ -727,9 +729,9 @@ OtaWorker::CrcCheck OtaWorker::verifyCrc(uint32_t expectCrc)
 void OtaWorker::rebootDevice()
 {
     const QByteArray rebootCmd = OtaProtocol::buildLongCmd(OtaProtocol::REBOOT);
-    for (int i = 0; i < 10; ++i) {
+    for (int i = 0; i < 3; ++i) {
         tx(rebootCmd);
-        if (!sleepMs(20))
+        if (!sleepMs(10))
             return;
     }
     emit logMessage(QStringLiteral("已发送重启指令，设备将运行新固件"));

@@ -1,30 +1,17 @@
 #include "modules/parse/parser/core/canblfparser.h"
+#include "modules/parse/parser/core/byteorder.h"
 #include <QByteArrayView>
 #include <cstring>
 
-// ==================== 辅助 ====================
+// ==================== 辅助（实现统一见 byteorder.h） ====================
 
-static inline uint32_t readU32LE(const uint8_t *p) {
-    return static_cast<uint32_t>(p[0])
-         | (static_cast<uint32_t>(p[1]) << 8)
-         | (static_cast<uint32_t>(p[2]) << 16)
-         | (static_cast<uint32_t>(p[3]) << 24);
-}
+static inline uint32_t readU32LE(const uint8_t *p) { return byteorder::u32le(p); }
 
 // 大端读取（联适各帧多字节均为大端）
-static inline uint16_t readU16BE(const uint8_t *p) {
-    return static_cast<uint16_t>((static_cast<uint16_t>(p[0]) << 8) | p[1]);
-}
-static inline int16_t readI16BE(const uint8_t *p) {
-    return static_cast<int16_t>(readU16BE(p));
-}
-static inline uint32_t readU32BE(const uint8_t *p) {
-    return (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16)
-         | (static_cast<uint32_t>(p[2]) << 8)  | static_cast<uint32_t>(p[3]);
-}
-static inline int32_t readI32BE(const uint8_t *p) {
-    return static_cast<int32_t>(readU32BE(p));
-}
+static inline uint16_t readU16BE(const uint8_t *p) { return byteorder::u16be(p); }
+static inline int16_t  readI16BE(const uint8_t *p) { return byteorder::i16be(p); }
+static inline uint32_t readU32BE(const uint8_t *p) { return byteorder::u32be(p); }
+static inline int32_t  readI32BE(const uint8_t *p) { return byteorder::i32be(p); }
 
 // ==================== zlib 解压 (Qt 内置) ====================
 //

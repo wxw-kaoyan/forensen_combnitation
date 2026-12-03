@@ -5,32 +5,8 @@
 
 // ════════════════════════════════════════════════════════════════
 //  DebugFrameParser — DEBUG 调试数据流 (0x51~0x56)
+//  parse / formatFrame / csvHeader 的公共逻辑由 MultiIdFrameParser 提供
 // ════════════════════════════════════════════════════════════════
-
-QList<ParsedFrame> DebugFrameParser::parse(const QByteArray &rawData)
-{
-    FrameParser fp;
-    QList<ParsedFrame> all = fp.parseAll(rawData, m_skipCrc);
-    QList<ParsedFrame> filtered;
-    for (const auto &f : all) {
-        if (isDebugProtocol(f.protocol))
-            filtered.append(f);
-    }
-    return filtered;
-}
-
-QString DebugFrameParser::csvHeader() const
-{
-    return csvHeaderFor(ProtocolID::Debug_IMU);
-}
-
-QString DebugFrameParser::formatFrame(const ParsedFrame &f) const
-{
-    // 界面只显示 0x51 主轴
-    if (f.protocol != ProtocolID::Debug_IMU)
-        return QString();
-    return formatFrameFor(f.protocol, f);
-}
 
 QString DebugFrameParser::csvHeaderFor(ProtocolID pid)
 {

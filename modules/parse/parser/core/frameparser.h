@@ -41,7 +41,8 @@ public:
                                    int fileOffset);
 
 private:
-    // 各协议 payload 解析函数
+    // ── 各协议 payload 解析函数（按协议分组，均在 frameparser.cpp 实现）──
+    // 标准姿态/导航
     static void parseAhRsBasic(const uint8_t *p, AhRsBasic &out);
     static void parseAhRsExtended(const uint8_t *p, AhRsExtended &out);
     static void parseQuaternion(const uint8_t *p, QuaternionData &out);
@@ -49,22 +50,26 @@ private:
     static void parseFusionResult(const uint8_t *p, FusionResult &out);
     static void parseNavAppend(const uint8_t *p, NavAppendData &out);
     static void parseTiltMeasure(const uint8_t *p, TiltMeasure &out);
+    static void parseAttitude(const uint8_t *p, AttitudeData &out);
+    static void parseQuat614P(const uint8_t *p, Quat614PData &out);
+    // 激光类（后两者为累加和校验）
     static void parseLaser(const uint8_t *p, LaserData &out);
     static void parseNanfangLaser(const uint8_t *p, NanfangLaserData &out);
     static void parseZhdLaser(const uint8_t *p, ZhdLaserData &out);
     static void parseLaserCalib(const uint8_t *p, LaserCalibData &out);
-    static void parseAttitude(const uint8_t *p, AttitudeData &out);
-    static void parseQuat614P(const uint8_t *p, Quat614PData &out);
+    // 调试数据流 0x51~0x56
     static void parseDebugImu(const uint8_t *p, DebugImuData &out);
     static void parseDebugGps(const uint8_t *p, DebugGpsData &out);
     static void parseDebugDrtk(const uint8_t *p, DebugDrtkData &out);
     static void parseDebugOd(const uint8_t *p, DebugOdData &out);
     static void parseDebugKf(const uint8_t *p, DebugKfData &out);
     static void parseDebugParam(const uint8_t *p, DebugParamData &out);
+    // 614E-B 调试数据流 0x0101/0x0111/0x0131
     static void parseEb614Imu(const uint8_t *p, Eb614ImuData &out);
     static void parseEb614Gps(const uint8_t *p, Eb614GpsData &out);
     static void parseEb614Kf(const uint8_t *p, Eb614KfData &out);
 
+    // 小端读取工具（实现见 byteorder.h）
     static float readFloatLE(const uint8_t *p);
     static double readDoubleLE(const uint8_t *p);
     static uint16_t readU16LE(const uint8_t *p);

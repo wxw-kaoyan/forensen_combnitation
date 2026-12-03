@@ -5,32 +5,8 @@
 
 // ════════════════════════════════════════════════════════════════
 //  Eb614DebugParser — 614E-B 调试数据流 (0x0101/0x0111/0x0131)
+//  parse / formatFrame / csvHeader 的公共逻辑由 MultiIdFrameParser 提供
 // ════════════════════════════════════════════════════════════════
-
-QList<ParsedFrame> Eb614DebugParser::parse(const QByteArray &rawData)
-{
-    FrameParser fp;
-    QList<ParsedFrame> all = fp.parseAll(rawData, m_skipCrc);
-    QList<ParsedFrame> filtered;
-    for (const auto &f : all) {
-        if (isEb614Protocol(f.protocol))
-            filtered.append(f);
-    }
-    return filtered;
-}
-
-QString Eb614DebugParser::csvHeader() const
-{
-    return csvHeaderFor(ProtocolID::Eb614_IMU);
-}
-
-QString Eb614DebugParser::formatFrame(const ParsedFrame &f) const
-{
-    // 界面只显示 0x0101 主轴
-    if (f.protocol != ProtocolID::Eb614_IMU)
-        return QString();
-    return formatFrameFor(f.protocol, f);
-}
 
 QString Eb614DebugParser::csvHeaderFor(ProtocolID pid)
 {

@@ -141,6 +141,7 @@ qt_add_executable(TASoftware
     modules/parse/parser/debugstream/debugframeparser.h
     modules/parse/parser/debugstream/eb614debugparser.cpp
     modules/parse/parser/debugstream/eb614debugparser.h
+    modules/parse/parser/debugstream/multiidframeparser.h
     modules/parse/parser/external/kaixinframeparser.cpp
     modules/parse/parser/external/kaixinframeparser.h
     modules/parse/parser/external/aimrtbagparser.cpp
@@ -157,6 +158,7 @@ qt_add_executable(TASoftware
     modules/parse/parser/other/ahrsaa5parser.h
     modules/parse/parser/core/frameparser.cpp
     modules/parse/parser/core/frameparser.h
+    modules/parse/parser/core/byteorder.h
     modules/parse/parser/core/protocoldefs.h
     modules/parse/parser/core/canblfparser.cpp
     modules/parse/parser/core/canblfparser.h
