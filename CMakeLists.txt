@@ -201,6 +201,10 @@ qt_add_executable(TASoftware
     modules/ota/core/otaworker.h
     modules/ota/ui/otapanel.cpp
     modules/ota/ui/otapanel.h
+    modules/can/core/canworker.cpp
+    modules/can/core/canworker.h
+    modules/can/ui/canpanel.cpp
+    modules/can/ui/canpanel.h
 )
 
 # 对外可执行文件名：Witt.exe（内部 target 名仍为 TASoftware，减少工程/构建配置改动）

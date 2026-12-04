@@ -8,6 +8,7 @@
 #include "modules/parse/parsepanel.h"
 #include "modules/simulator/simulatorpanel.h"
 #include "modules/ota/ui/otapanel.h"
+#include "modules/can/ui/canpanel.h"
 #include "common/toolprocess.h"
 #include "common/toolprocessmanager.h"
 #include "common/uiinitializer.h"
@@ -66,6 +67,12 @@ MainWindow::MainWindow(QWidget *parent)
     {
         auto *otaPanel = new OtaPanel(ui->otaTab);
         ui->verticalLayout_ota->addWidget(otaPanel);
+    }
+
+    // ---- CAN 通讯面板（PCAN 收发） ----
+    {
+        auto *canPanel = new CanPanel(ui->canTab);
+        ui->verticalLayout_can->addWidget(canPanel);
     }
 
     // ---- 常用工具 ----
