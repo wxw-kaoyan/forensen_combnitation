@@ -125,11 +125,20 @@ QList<ParsedFrame> FrameParser::parseAll(const QByteArray &data, bool skipCrc) c
         const uint8_t *payload = p + kHeaderSize;
         int totalLen = kHeaderSize + payloadLen + kCrcSize;
 
-        // CRC 校验
+        ProtocolID pid = resolveProtocolID(frameId, payloadLen);
+
+        // 长度校验：丢字节/错位后撞出的假帧头，长度几乎不可能正好等于结构长度
+        const int expectLen = expectedPayloadLen(pid);
+        if (expectLen > 0 && payloadLen != expectLen) {
+            pos = frameStart + 1;   // 不是有效帧，逐字节重新找帧头
+            continue;
+        }
+
+        // CRC 校验（帧尾为字节累加和的协议不适用 CRC32，跳过）
         uint32_t crcExpected = 0;
         uint32_t crcReceived = 0;
         bool crcOk = true;
-        if (!skipCrc) {
+        if (!skipCrc && !usesSumChecksum(pid)) {
             crcExpected = computeCrc32(p, static_cast<int>(kHeaderSize + payloadLen));
             crcReceived = readU32LE(p + kHeaderSize + payloadLen);
             crcOk = (crcReceived == crcExpected);
@@ -141,9 +150,11 @@ QList<ParsedFrame> FrameParser::parseAll(const QByteArray &data, bool skipCrc) c
                     crcExpected = sum;
                 }
             }
+            if (!crcOk) {
+                pos = frameStart + 1;   // 坏帧：丢掉并逐字节重同步
+                continue;
+            }
         }
-
-        ProtocolID pid = resolveProtocolID(frameId, payloadLen);
 
         // 解析 payload
         ParsedFrame frame = parsePayload(pid, payload, payloadLen, frameStart);
@@ -164,12 +175,17 @@ QList<ParsedFrame> FrameParser::parseAll(const QByteArray &data, bool skipCrc) c
 }
 
 ParsedFrame FrameParser::parsePayload(ProtocolID pid,
-                                      const uint8_t *payload, int /*payloadLen*/,
+                                      const uint8_t *payload, int payloadLen,
                                       int fileOffset)
 {
     ParsedFrame f;
     Q_UNUSED(fileOffset);
     std::memset(&f, 0, sizeof(f));  // 清零 union
+
+    // 长度不足直接拒绝：固定结构解析是越界读，会把后续帧的字节当成字段值
+    const int expectLen = expectedPayloadLen(pid);
+    if (expectLen > 0 && payloadLen < expectLen)
+        return f;
 
     switch (pid) {
         case ProtocolID::AHRS_Basic:    parseAhRsBasic(payload, f.ahrsBasic);       break;
@@ -194,6 +210,12 @@ ParsedFrame FrameParser::parsePayload(ProtocolID pid,
         case ProtocolID::Eb614_IMU:     parseEb614Imu(payload, f.eb614Imu);         break;
         case ProtocolID::Eb614_GPS:     parseEb614Gps(payload, f.eb614Gps);         break;
         case ProtocolID::Eb614_KF:      parseEb614Kf(payload, f.eb614Kf);           break;
+        case ProtocolID::Fs982u_DRTK:      parseDebugDrtk(payload, f.fs982uDrtk);    break;
+        case ProtocolID::Fs982u_KF:        parseFs982uKf(payload, f.fs982uKf);       break;
+        case ProtocolID::Fs982u_Param:     parseFs982uParam(payload, f.fs982uParam); break;
+        case ProtocolID::Fs982u_Increment: parseFs982uIncrement(payload, f.fs982uIncrement); break;
+        case ProtocolID::Rtcm_Rover:       parseRtcmRover(payload, f.rtcmRover);     break;
+        case ProtocolID::Tdcp:             parseTdcp(payload, f.tdcp);               break;
         default: break;
     }
     return f;
@@ -654,6 +676,133 @@ void FrameParser::parseEb614Kf(const uint8_t *p, Eb614KfData &out)
     for (int i = 0; i < 3;  ++i) out.gyro_scale[i]   = readFloatLE(p + 180 + i * 4);
     for (int i = 0; i < 3;  ++i) out.est_lever_arm[i]= readFloatLE(p + 192 + i * 4);
     out.itow = readU32LE(p + 204);
+}
+
+// ==================== FS982U 扩展帧 (0x0151/0x0160/0x0106/0x0188/0x0199) ====================
+
+void FrameParser::parseFs982uKf(const uint8_t *p, Fs982uKfData &out)
+{
+    for (int i = 0; i < 3;  ++i) out.online_bias[i]   = readFloatLE(p + 0   + i * 4);
+    for (int i = 0; i < 21; ++i) out.pk[i]            = readFloatLE(p + 12  + i * 4);
+    for (int i = 0; i < 6;  ++i) out.innov[i]         = readFloatLE(p + 96  + i * 4);
+    for (int i = 0; i < 3;  ++i) out.att[i]           = readFloatLE(p + 120 + i * 4);
+    for (int i = 0; i < 3;  ++i) out.vel[i]           = readFloatLE(p + 132 + i * 4);
+    for (int i = 0; i < 3;  ++i) out.pos[i]           = readDoubleLE(p + 144 + i * 8);
+    for (int i = 0; i < 3;  ++i) out.gyro_bias[i]     = readFloatLE(p + 168 + i * 4);
+    for (int i = 0; i < 3;  ++i) out.acceel_bias[i]   = readFloatLE(p + 180 + i * 4);
+    for (int i = 0; i < 3;  ++i) out.gyro_scale[i]    = readFloatLE(p + 192 + i * 4);
+    for (int i = 0; i < 3;  ++i) out.est_lever_arm[i] = readFloatLE(p + 204 + i * 4);
+    out.itow = readU32LE(p + 216);
+}
+
+void FrameParser::parseFs982uParam(const uint8_t *p, Fs982uParamData &out)
+{
+    int i = 0;
+    auto next = [&]() { return readFloatLE(p + 4 * i++); };
+
+    out.GHC_Rmin  = next();
+    out.GHC_Rmax  = next();
+    for (int k = 0; k < 3; ++k) out.GPOS_Rmin[k] = next();
+    for (int k = 0; k < 3; ++k) out.GPOS_Rmax[k] = next();
+    out.GVEL_Rmin = next();
+    out.GVEL_Rmax = next();
+    out.ZUPT_Rmin = next();
+    out.ZUPT_Rmax = next();
+    for (int k = 0; k < 2; ++k) out.NHC_Rmin[k] = next();
+    for (int k = 0; k < 2; ++k) out.NHC_Rmax[k] = next();
+    out.ODO_Rmin  = next();
+    out.ODO_Rmax  = next();
+    out.ZARU_R_xy = next();
+    out.ZARU_R_z  = next();
+    out.SETTING   = next();
+
+    // 第 22 个字段在固件里是 uint32（老协议此位置是 float GPS_HACC_FIX）
+    out.CARRIER_TYPE = readU32LE(p + 4 * i);
+    ++i;
+
+    out.GPS_HACC_SINGLE             = next();
+    out.GPS_SACC                    = next();
+    out.GPS_HEADING_ACC             = next();
+    out.ALIGN_VEL                   = next();
+    out.PARAM_ANTENNA_INST_ANGLE    = next();
+    out.PARAM_ANTENNA_MODIFY_ANGLE  = next();
+    out.ANTENNA_LENGTH              = next();
+    out.PARAM_OD_K                  = next();
+    out.PARAM_INST_ROLL             = next();
+    out.PARAM_INST_PITCH            = next();
+    out.PARAM_INST_YAW              = next();
+    out.PARAM_GPS_POS_X             = next();
+    out.PARAM_GPS_POS_Y             = next();
+    out.PARAM_GPS_POS_Z             = next();
+    out.PARAM_OD_POS_X              = next();
+    out.PARAM_OD_POS_Y              = next();
+    out.PARAM_OD_POS_Z              = next();
+    out.ODR                         = next();
+    out.PARAM_CONVERT_POS_X         = next();
+    out.PARAM_CONVERT_POS_Y         = next();
+    out.PARAM_CONVERT_POS_Z         = next();
+    out.RESULT_POS                  = next();
+    out.LEVER_ARM_ENABLE            = next();
+    out.KF_ACC_BIAS_X               = next();
+    out.KF_ACC_BIAS_Y               = next();
+    out.KF_ACC_BIAS_Z               = next();
+    out.INCREMENT_FLAG              = next();
+    out.KF_VERSION                  = next();
+    out.VERSION                     = next();
+    out.ACC_DIFF_FOR_ZUPT           = next();
+    out.GYRO_STD                    = next();
+    out.ACCEL_STD                   = next();
+    out.GYRO_THRESHOLD              = next();
+    out.MEAS_CONSTRAIN_AHRS         = next();
+    out.MEAS_CONSTRAIN_AHRS_ZUPT    = next();
+    out.Rk_min                      = next();
+    out.Rk_max                      = next();
+    out.Low_dynamics_flag           = next();
+    out.USE_SELF_ADAPTIVE           = next();
+    out.SmoothRatio                 = next();
+    out.GYRO_MEASUREMENT_THRESHOLD  = next();
+    out.SPORTACC_CHECK              = next();
+}
+
+void FrameParser::parseFs982uIncrement(const uint8_t *p, Fs982uIncrementData &out)
+{
+    out.time_gps_ms = readU32LE(p + 0);
+    for (int i = 0; i < 3; ++i) out.angle[i] = readFloatLE(p + 4  + i * 4);
+    for (int i = 0; i < 3; ++i) out.speed[i] = readFloatLE(p + 16 + i * 4);
+}
+
+void FrameParser::parseRtcmRover(const uint8_t *p, RtcmRoverData &out)
+{
+    out.len = readU16LE(p + 0);
+    for (int i = 0; i < 300; ++i) out.data[i] = p[2 + i];
+    out.cnt = readU16LE(p + 302);
+}
+
+void FrameParser::parseTdcp(const uint8_t *p, TdcpData &out)
+{
+    out.sow           = readU32LE(p + 0);
+    out.ncurobs       = p[4];
+    out.nprevobs      = p[5];
+    out.nepoch        = p[6];
+    out.ephsat        = p[7];
+    out.nPhi          = readI32LE(p + 8);
+    out.notInv        = readI32LE(p + 12);
+    out.duration1     = readU32LE(p + 16);
+    out.duration2     = readU32LE(p + 20);
+    out.duration3     = readU32LE(p + 24);
+    out.max_duration1 = readU32LE(p + 28);
+    out.max_duration2 = readU32LE(p + 32);
+    out.max_duration3 = readU32LE(p + 36);
+    out.cur_ns        = p[40];
+    out.prev_ns       = p[41];
+    out.nv_tdcp       = p[42];
+    out.nv_sdtdcp     = p[43];
+    out.kf_nv         = p[44];
+    out.n_filter      = readU16LE(p + 45);
+    out.n_feedback    = readU16LE(p + 47);
+    out.filter_time   = readU32LE(p + 49);
+    for (int i = 0; i < 4; ++i) out.satid[i] = char(p[53 + i]);
+    out.time_consume  = readU32LE(p + 57);
 }
 
 // ==================== 字节序读工具 (小端，实现见 byteorder.h) ====================

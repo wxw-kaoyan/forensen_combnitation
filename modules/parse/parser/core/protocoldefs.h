@@ -43,6 +43,13 @@ enum class ProtocolID : uint16_t {
     Eb614_IMU        = 0x0101,  // 614E-B IMU原始数据   (payload 51B)
     Eb614_GPS        = 0x0111,  // 614E-B GNSS定位      (payload 71B)
     Eb614_KF         = 0x0131,  // 614E-B KF在线调试量  (payload 208B)
+    // ── FS982U 调试数据流（与 614E-B 共用 0x0101/0x0111，其余为扩展帧）──
+    Fs982u_DRTK      = 0x0112,  // 双天线航向      (payload 24B)
+    Fs982u_KF        = 0x0151,  // KF 在线量       (payload 220B = online_bias[3] + 0x0131 的其余字段)
+    Fs982u_Param     = 0x0160,  // 在线参数        (payload 256B, 64 个字段)
+    Fs982u_Increment = 0x0106,  // 增量角/速度     (payload 28B)
+    Rtcm_Rover       = 0x0188,  // RTCM 转发原始流 (payload 304B)
+    Tdcp             = 0x8199,  // TDCP 调试量     (0x0199 且 payload 61B, 内部区分值)
     // ── 凯芯调试数据流 (0x0109~0x0114, 通过外部 Python 调用 decode_kaixin.mexw64 解析) ──
     Kaixin_Data      = 0x0109,  // 凯芯数据（综合解析，输出单一 CSV）
     Can_RTK          = 0xCD01,  // CAN RTK数据 (CAN ID=0x1CEBFF9A) 内部区分值
@@ -87,10 +94,11 @@ inline bool isDebugProtocol(ProtocolID pid) {
     return v >= 0x0051 && v <= 0x0056;
 }
 
-// 614E-B 调试数据流 0x0101/0x0111/0x0131
+// 614E-B / FS982U 调试数据流（共用 0x0101/0x0111，扩展帧 0x0112/0x0151/0x0160/0x0106）
 inline bool isEb614Protocol(ProtocolID pid) {
     uint16_t v = static_cast<uint16_t>(pid);
-    return v == 0x0101 || v == 0x0111 || v == 0x0131;
+    return v == 0x0101 || v == 0x0111 || v == 0x0131 ||
+           v == 0x0112 || v == 0x0151 || v == 0x0160 || v == 0x0106;
 }
 
 // 凯芯数据流 0x0109~0x0114
@@ -213,6 +221,9 @@ inline ProtocolID resolveProtocolID(uint16_t id, uint16_t len) {
         if (len == 0x005E) return ProtocolID::FusionResult;
         if (len == 0x0069) return ProtocolID::TiltMeasure;
     }
+    // 0x0199 一 ID 两义：614P-pro/INSPOSE 四元数 46B（累加和） vs FS982U TDCP 61B（CRC32）
+    if (id == 0x0199)
+        return (len == 61) ? ProtocolID::Tdcp : ProtocolID::Quat614P;
     switch (id) {
         case 0x0002: return ProtocolID::AHRS_Basic;
         case 0x0022: return ProtocolID::AHRS_Extended;
@@ -234,7 +245,62 @@ inline ProtocolID resolveProtocolID(uint16_t id, uint16_t len) {
         case 0x0101: return ProtocolID::Eb614_IMU;
         case 0x0111: return ProtocolID::Eb614_GPS;
         case 0x0131: return ProtocolID::Eb614_KF;
+        case 0x0112: return ProtocolID::Fs982u_DRTK;
+        case 0x0151: return ProtocolID::Fs982u_KF;
+        case 0x0160: return ProtocolID::Fs982u_Param;
+        case 0x0106: return ProtocolID::Fs982u_Increment;
+        case 0x0188: return ProtocolID::Rtcm_Rover;
         default:     return ProtocolID::Unknown;
+    }
+}
+
+// 固定长度协议的 payload 长度（0 = 不检查）。
+// 用途：字节流丢字节/错位后可能撞出假 AA55 帧头，长度对不上就拒绝，
+// 避免按固定结构解析时越界读取后续帧的字节。
+inline int expectedPayloadLen(ProtocolID pid) {
+    switch (pid) {
+        case ProtocolID::AHRS_Basic:    return 44;
+        case ProtocolID::AHRS_Extended: return 49;
+        case ProtocolID::Quaternion:    return 53;
+        case ProtocolID::AG_Data:       return 50;
+        case ProtocolID::FusionResult:  return 94;
+        case ProtocolID::Nav_Append:    return 141;
+        case ProtocolID::TiltMeasure:   return 105;
+        case ProtocolID::Laser:         return 76;
+        case ProtocolID::NanfangLaser:  return 73;
+        case ProtocolID::ZhdLaser:      return 82;
+        case ProtocolID::Attitude:      return 36;
+        case ProtocolID::Quat614P:      return 46;
+        case ProtocolID::Laser_Calib:   return 377;
+        case ProtocolID::Debug_IMU:     return 86;
+        case ProtocolID::Debug_GPS:     return 59;
+        case ProtocolID::Debug_DRTK:    return 24;
+        case ProtocolID::Debug_OD:      return 15;
+        case ProtocolID::Debug_KF:      return 172;
+        case ProtocolID::Debug_Param:   return 140;
+        case ProtocolID::Eb614_IMU:     return 51;
+        case ProtocolID::Eb614_GPS:     return 71;
+        case ProtocolID::Eb614_KF:      return 208;
+        case ProtocolID::Fs982u_DRTK:      return 24;
+        case ProtocolID::Fs982u_KF:        return 220;
+        case ProtocolID::Fs982u_Param:     return 256;
+        case ProtocolID::Fs982u_Increment: return 28;
+        case ProtocolID::Rtcm_Rover:       return 304;
+        case ProtocolID::Tdcp:             return 61;
+        default: return 0;
+    }
+}
+
+// 帧尾写字节累加和（非 CRC32）的协议：CRC32 校验对其不适用，跳过强校验。
+inline bool usesSumChecksum(ProtocolID pid) {
+    switch (pid) {
+        case ProtocolID::NanfangLaser:
+        case ProtocolID::ZhdLaser:
+        case ProtocolID::Quat614P:
+        case ProtocolID::Laser_Calib:
+            return true;
+        default:
+            return false;
     }
 }
 
@@ -262,6 +328,12 @@ inline const char* protocolName(ProtocolID pid) {
         case ProtocolID::Eb614_IMU:     return "614E-B-IMU(0x0101)";
         case ProtocolID::Eb614_GPS:     return "614E-B-GNSS(0x0111)";
         case ProtocolID::Eb614_KF:      return "614E-B-KF(0x0131)";
+        case ProtocolID::Fs982u_DRTK:      return "982U-双天线航向(0x0112)";
+        case ProtocolID::Fs982u_KF:        return "982U-KF在线量(0x0151)";
+        case ProtocolID::Fs982u_Param:     return "982U-在线参数(0x0160)";
+        case ProtocolID::Fs982u_Increment: return "982U-增量数据(0x0106)";
+        case ProtocolID::Rtcm_Rover:       return "RTCM转发(0x0188)";
+        case ProtocolID::Tdcp:             return "TDCP调试(0x0199)";
         case ProtocolID::Kaixin_Data:   return "凯芯数据(0x0109~0x0114)";
         case ProtocolID::Can_RTK:       return "联试_CAN981";
         case ProtocolID::LsNav_Gps:     return "原极CAN调试-GNSS";
@@ -804,6 +876,129 @@ struct Eb614KfData {
 };
 
 // ════════════════════════════════════════════════════════════════
+//  FS982U 调试数据流扩展帧（固件 26087）
+//  0x0112 与 0x0053 布局完全一致，直接复用 DebugDrtkData
+// ════════════════════════════════════════════════════════════════
+
+// 0x0151 KF 在线量 (220B) = online_bias[3] + 0x0131 的其余字段
+struct Fs982uKfData {
+    float    online_bias[3];   // 在线零偏估计
+    float    pk[21];           // 协方差对角线(21状态)
+    float    innov[6];         // 量测新息
+    float    att[3];           // 姿态 (roll/pitch/yaw, deg)
+    float    vel[3];           // 速度 (N/E/D, m/s)
+    double   pos[3];           // 位置 (lat/lon/alt)
+    float    gyro_bias[3];     // 陀螺零偏 (deg/s)
+    float    acceel_bias[3];   // 加表零偏 (g)
+    float    gyro_scale[3];    // 陀螺标度因数 (ppm)
+    float    est_lever_arm[3]; // 估计杆臂 (mm)
+    uint32_t itow;             // GPS 周内秒(ms)
+};
+
+// 0x0160 在线参数 (256B, 64 个 4 字节字段，顺序与固件 PARAM_STRUCT 一致)
+struct Fs982uParamData {
+    float    GHC_Rmin;
+    float    GHC_Rmax;
+    float    GPOS_Rmin[3];
+    float    GPOS_Rmax[3];
+    float    GVEL_Rmin;
+    float    GVEL_Rmax;
+    float    ZUPT_Rmin;
+    float    ZUPT_Rmax;
+    float    NHC_Rmin[2];
+    float    NHC_Rmax[2];
+    float    ODO_Rmin;
+    float    ODO_Rmax;
+    float    ZARU_R_xy;
+    float    ZARU_R_z;
+    float    SETTING;              // bit0 未固定时位置融合 / bit1 估计GNSS角 / bit2 用GNSS航向 / bit3 NHC ...
+    uint32_t CARRIER_TYPE;         // 载波类型（老协议此处为 float GPS_HACC_FIX）
+    float    GPS_HACC_SINGLE;
+    float    GPS_SACC;
+    float    GPS_HEADING_ACC;
+    float    ALIGN_VEL;
+    float    PARAM_ANTENNA_INST_ANGLE;
+    float    PARAM_ANTENNA_MODIFY_ANGLE;
+    float    ANTENNA_LENGTH;
+    float    PARAM_OD_K;
+    float    PARAM_INST_ROLL;
+    float    PARAM_INST_PITCH;
+    float    PARAM_INST_YAW;
+    float    PARAM_GPS_POS_X;
+    float    PARAM_GPS_POS_Y;
+    float    PARAM_GPS_POS_Z;
+    float    PARAM_OD_POS_X;
+    float    PARAM_OD_POS_Y;
+    float    PARAM_OD_POS_Z;
+    float    ODR;
+    float    PARAM_CONVERT_POS_X;
+    float    PARAM_CONVERT_POS_Y;
+    float    PARAM_CONVERT_POS_Z;
+    float    RESULT_POS;
+    float    LEVER_ARM_ENABLE;
+    float    KF_ACC_BIAS_X;
+    float    KF_ACC_BIAS_Y;
+    float    KF_ACC_BIAS_Z;
+    float    INCREMENT_FLAG;
+    float    KF_VERSION;
+    float    VERSION;
+    float    ACC_DIFF_FOR_ZUPT;
+    float    GYRO_STD;
+    float    ACCEL_STD;
+    float    GYRO_THRESHOLD;
+    float    MEAS_CONSTRAIN_AHRS;
+    float    MEAS_CONSTRAIN_AHRS_ZUPT;
+    float    Rk_min;
+    float    Rk_max;
+    float    Low_dynamics_flag;
+    float    USE_SELF_ADAPTIVE;
+    float    SmoothRatio;
+    float    GYRO_MEASUREMENT_THRESHOLD;
+    float    SPORTACC_CHECK;
+};
+
+// 0x0106 增量数据 (28B)
+struct Fs982uIncrementData {
+    uint32_t time_gps_ms;   // GPS 周内毫秒
+    float    angle[3];      // 增量角
+    float    speed[3];      // 增量速度
+};
+
+// 0x0188 RTCM 转发 (304B，定长容器，实际有效长度见 len)
+struct RtcmRoverData {
+    uint16_t len;
+    uint8_t  data[300];
+    uint16_t cnt;
+};
+
+// 0x0199 TDCP 调试量 (61B)
+struct TdcpData {
+    uint32_t sow;
+    uint8_t  ncurobs;
+    uint8_t  nprevobs;
+    uint8_t  nepoch;
+    uint8_t  ephsat;
+    int32_t  nPhi;
+    int32_t  notInv;
+    uint32_t duration1;
+    uint32_t duration2;
+    uint32_t duration3;
+    uint32_t max_duration1;
+    uint32_t max_duration2;
+    uint32_t max_duration3;
+    uint8_t  cur_ns;
+    uint8_t  prev_ns;
+    uint8_t  nv_tdcp;
+    uint8_t  nv_sdtdcp;
+    uint8_t  kf_nv;
+    uint16_t n_filter;
+    uint16_t n_feedback;
+    uint32_t filter_time;
+    char     satid[4];
+    uint32_t time_consume;
+};
+
+// ════════════════════════════════════════════════════════════════
 //  CAN RTK 数据 (CAN ID=0x1CEBFF9A, 5帧×8字节=40字节)
 //  所有多字节字段为大端序 (Big Endian)
 // ════════════════════════════════════════════════════════════════
@@ -1314,6 +1509,12 @@ struct ParsedFrame {
         Eb614ImuData   eb614Imu;
         Eb614GpsData   eb614Gps;
         Eb614KfData    eb614Kf;
+        DebugDrtkData      fs982uDrtk;      // 0x0112
+        Fs982uKfData       fs982uKf;        // 0x0151
+        Fs982uParamData    fs982uParam;     // 0x0160
+        Fs982uIncrementData fs982uIncrement;// 0x0106
+        RtcmRoverData      rtcmRover;       // 0x0188
+        TdcpData           tdcp;            // 0x0199 (61B)
     };
 };
 

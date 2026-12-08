@@ -64,12 +64,16 @@ QList<RealtimeParsePanel::FrameEntry> RealtimeParsePanel::streamingFrames()
         list.append({e.pid, QStringLiteral("AG调试数据流"), QString::fromUtf8(e.label)});
 
     const struct { ProtocolID pid; const char *label; } kEb[] = {
-        {ProtocolID::Eb614_IMU, "0x0101 IMU原始"},
-        {ProtocolID::Eb614_GPS, "0x0111 GNSS定位"},
-        {ProtocolID::Eb614_KF,  "0x0131 KF调试量"},
+        {ProtocolID::Eb614_IMU,          "0x0101 IMU原始"},
+        {ProtocolID::Eb614_GPS,          "0x0111 GNSS定位"},
+        {ProtocolID::Eb614_KF,           "0x0131 KF调试量"},
+        {ProtocolID::Fs982u_DRTK,        "0x0112 双天线航向"},
+        {ProtocolID::Fs982u_KF,          "0x0151 KF在线量"},
+        {ProtocolID::Fs982u_Param,       "0x0160 在线参数"},
+        {ProtocolID::Fs982u_Increment,   "0x0106 增量数据"},
     };
     for (const auto &e : kEb)
-        list.append({e.pid, QStringLiteral("614E-B调试数据流"), QString::fromUtf8(e.label)});
+        list.append({e.pid, QStringLiteral("614E-B/982U调试数据流"), QString::fromUtf8(e.label)});
 
     // 非 AA55 帧头的串口协议（切帧格式由 StreamFramer::FramingMode 选择）
     const struct { ProtocolID pid; const char *label; } kSerial[] = {
@@ -207,11 +211,11 @@ RealtimeParsePanel::RealtimeParsePanel(QWidget *parent)
     m_pauseButton->setEnabled(false);
     m_clearButton = new QPushButton(QStringLiteral("清空"), this);
 
-    // CRC 校验开关：默认关闭，与离线解析（crcCheckBox 默认不勾）保持一致
+    // CRC 校验开关：默认开启，与离线解析（crcCheckBox 默认勾选）保持一致
     m_crcCheck = new QCheckBox(QStringLiteral("CRC"), this);
-    m_crcCheck->setChecked(false);
+    m_crcCheck->setChecked(true);
     m_crcCheck->setToolTip(QStringLiteral(
-        "勾选后严格校验 CRC32。默认关闭——离线解析默认也不校验，\n"
+        "勾选后严格校验 CRC32（默认开启）。取消勾选可跳过校验，\n"
         "若开启后帧全被丢弃，说明数据的 CRC 算法与本地实现不一致。"));
 
     // 逐帧刷新：默认关闭（10Hz 节流，显示稳定）；勾选后每帧到达立即刷新，

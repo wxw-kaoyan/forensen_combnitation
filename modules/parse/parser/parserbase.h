@@ -63,7 +63,7 @@ public:
     static QString formatAttValid(uint8_t v);
 
 protected:
-    bool m_skipCrc = true;  // 默认不校验 CRC
+    bool m_skipCrc = false;  // 默认校验 CRC
 };
 
 #endif // PARSERBASE_H

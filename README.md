@@ -35,7 +35,7 @@
 | **RTCM** | RTCM 3.x 帧解析 + 深解码（输出 RINEX 观测值），基于内嵌 RTKLIB |
 | **CAN RTK** | CAN BLF 文件的 CAN RTK 数据（CAN ID `0x1CEBFF9A`） |
 | **AG调试数据流** | 0x51 IMU / 0x52 GNSS / 0x53 双天线RTK / 0x54 轮速 / 0x55 KF / 0x56 参数 |
-| **614E-B调试数据流** | 0x0101 IMU / 0x0111 GNSS / 0x0131 KF |
+| **614E-B/982U调试数据流** | 0x0101 IMU / 0x0111 GNSS / 0x0131 KF，以及 FS982U 扩展帧 0x0112 双天线航向 / 0x0151 KF在线量 / 0x0160 在线参数 / 0x0106 增量数据 |
 | **凯芯调试数据流** | 0x0109~0x0114，经外部 Python 脚本（`scripts/kaixin_parse.py` + `decode_kaixin.mexw64`）综合解析 |
 
 统一 AA55 帧格式：`AA 55 + id(u16) + length(u16) + payload + CRC32(初值 1)`。

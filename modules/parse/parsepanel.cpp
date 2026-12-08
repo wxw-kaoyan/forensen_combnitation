@@ -728,15 +728,21 @@ void ParsePanel::onExportClicked()
         return;
     }
 
-    // 614E-B 调试数据：按帧 ID 导出 3 个 CSV
+    // 614E-B / FS982U 调试数据：按帧 ID 导出
     if (isEb614Protocol(m_activeProtocolId)) {
         exportGroupedFrames(
-            QStringLiteral("选择 614E-B 数据导出目录"),
-            QStringLiteral("请先解析 614E-B 调试数据后再导出。"),
-            {ProtocolID::Eb614_IMU, ProtocolID::Eb614_GPS, ProtocolID::Eb614_KF},
+            QStringLiteral("选择 614E-B/982U 数据导出目录"),
+            QStringLiteral("请先解析 614E-B/982U 调试数据后再导出。"),
+            {ProtocolID::Eb614_IMU, ProtocolID::Eb614_GPS, ProtocolID::Eb614_KF,
+             ProtocolID::Fs982u_DRTK, ProtocolID::Fs982u_KF,
+             ProtocolID::Fs982u_Param, ProtocolID::Fs982u_Increment},
             {QStringLiteral("614EB_0x0101_IMU.csv"),
              QStringLiteral("614EB_0x0111_GNSS.csv"),
-             QStringLiteral("614EB_0x0131_KF.csv")},
+             QStringLiteral("614EB_0x0131_KF.csv"),
+             QStringLiteral("982U_0x0112_双天线航向.csv"),
+             QStringLiteral("982U_0x0151_KF在线量.csv"),
+             QStringLiteral("982U_0x0160_在线参数.csv"),
+             QStringLiteral("982U_0x0106_增量数据.csv")},
             &Eb614DebugParser::csvHeaderFor,
             &Eb614DebugParser::formatFrameFor);
         return;

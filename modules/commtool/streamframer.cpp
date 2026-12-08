@@ -89,15 +89,22 @@ QList<ParsedFrame> StreamFramer::feedAa55(const QByteArray &data, bool skipCrc)
             continue;
         }
 
-        ++m_found;
+        // 长度校验：错位撞出的假帧头，长度几乎不可能正好等于结构长度
+        ProtocolID pid = resolveProtocolID(frameId, payloadLen);
+        const int expectLen = expectedPayloadLen(pid);
+        if (expectLen > 0 && payloadLen != expectLen) {
+            m_buffer.remove(0, 1); // 假帧头，逐字节重同步
+            continue;
+        }
 
         // CRC32 校验（覆盖帧头 + payload，与 FrameParser::parseAll 一致）
         // 离线解析默认跳过校验（crcCheckBox 默认不勾），实时保持一致，避免
         // 因 CRC 算法/初值差异导致"离线能解析、实时一个帧都出不来"
+        // 帧尾为字节累加和的协议不适用 CRC32，跳过强校验。
         bool crcOk = true;
         uint32_t crcExpected = 0;
         uint32_t crcReceived = 0;
-        if (!skipCrc) {
+        if (!skipCrc && !usesSumChecksum(pid)) {
             crcExpected = FrameParser::computeCrc32(p, kHeaderSize + payloadLen);
             crcReceived =
                 static_cast<uint32_t>(p[total - 4]) |
@@ -113,22 +120,24 @@ QList<ParsedFrame> StreamFramer::feedAa55(const QByteArray &data, bool skipCrc)
                     crcExpected = sum;
                 }
             }
+            if (!crcOk) {
+                ++m_crcRejected;
+                m_buffer.remove(0, 1); // 坏帧：丢弃并逐字节重同步
+                continue;
+            }
         }
-        if (!crcOk)
-            ++m_crcRejected;
 
-        if (crcOk) {
-            ProtocolID pid = resolveProtocolID(frameId, payloadLen);
-            ParsedFrame frame = FrameParser::parsePayload(pid, p + kHeaderSize, payloadLen, 0);
-            frame.protocol      = pid;
-            frame.frameId       = frameId;
-            frame.payloadLength = payloadLen;
-            frame.crc32         = crcReceived;
-            frame.crc32Expected = crcExpected;
-            frame.crcOk         = crcOk;
-            frame.offsetInFile  = 0;
-            frames.append(frame);
-        }
+        ++m_found;
+
+        ParsedFrame frame = FrameParser::parsePayload(pid, p + kHeaderSize, payloadLen, 0);
+        frame.protocol      = pid;
+        frame.frameId       = frameId;
+        frame.payloadLength = payloadLen;
+        frame.crc32         = crcReceived;
+        frame.crc32Expected = crcExpected;
+        frame.crcOk         = crcOk;
+        frame.offsetInFile  = 0;
+        frames.append(frame);
 
         m_buffer.remove(0, total);
     }

@@ -38,6 +38,50 @@ QString Eb614DebugParser::csvHeaderFor(ProtocolID pid)
         s << "杆臂X(mm),杆臂Y(mm),杆臂Z(mm),ITOW(ms)\n";
         return h;
     }
+    case ProtocolID::Fs982u_DRTK:
+        return QStringLiteral(
+            "ITOW(ms),定位类型,航向(deg),航向标准差(deg),俯仰(deg),俯仰标准差(deg),"
+            "基线长度(mm),星数\n");
+    case ProtocolID::Fs982u_KF: {
+        QString h;
+        QTextStream s(&h);
+        s << "在线零偏X,在线零偏Y,在线零偏Z,";
+        for (int i = 0; i < 21; ++i) s << "协方差" << i << ',';
+        for (int i = 0; i < 6;  ++i) s << "新息" << i << ',';
+        s << "横滚(deg),俯仰(deg),航向(deg),";
+        s << "北向速度(m/s),东向速度(m/s),地向速度(m/s),";
+        s << "纬度(deg),经度(deg),高程(m),";
+        s << "陀螺零偏X(deg/s),陀螺零偏Y(deg/s),陀螺零偏Z(deg/s),";
+        s << "加表零偏X(g),加表零偏Y(g),加表零偏Z(g),";
+        s << "陀螺标度X(ppm),陀螺标度Y(ppm),陀螺标度Z(ppm),";
+        s << "杆臂X(mm),杆臂Y(mm),杆臂Z(mm),ITOW(ms)\n";
+        return h;
+    }
+    case ProtocolID::Fs982u_Param: {
+        static const char *names[] = {
+            "GHC_Rmin","GHC_Rmax","GPOS_Rmin0","GPOS_Rmin1","GPOS_Rmin2",
+            "GPOS_Rmax0","GPOS_Rmax1","GPOS_Rmax2","GVEL_Rmin","GVEL_Rmax",
+            "ZUPT_Rmin","ZUPT_Rmax","NHC_Rmin0","NHC_Rmin1","NHC_Rmax0","NHC_Rmax1",
+            "ODO_Rmin","ODO_Rmax","ZARU_R_xy","ZARU_R_z","SETTING","CARRIER_TYPE",
+            "GPS_HACC_SINGLE","GPS_SACC","GPS_HEADING_ACC","ALIGN_VEL",
+            "天线安装角","天线修正角","天线长度","里程计系数K",
+            "安装横滚","安装俯仰","安装航向",
+            "GPS杆臂X","GPS杆臂Y","GPS杆臂Z","里程计杆臂X","里程计杆臂Y","里程计杆臂Z",
+            "ODR","转换位置X","转换位置Y","转换位置Z","结果位置","杆臂使能",
+            "加表零偏X","加表零偏Y","加表零偏Z","增量标志","KF版本","版本",
+            "ZUPT加表差阈值","陀螺标准差","加表标准差","陀螺阈值",
+            "AHRS量测约束","AHRS零速约束","Rk_min","Rk_max",
+            "低动态标志","自适应使能","平滑比例","陀螺量测阈值","运动加速度检查"
+        };
+        QString h;
+        QTextStream s(&h);
+        for (int i = 0; i < 64; ++i) s << QString::fromUtf8(names[i]) << ',';
+        h.chop(1);
+        h += '\n';
+        return h;
+    }
+    case ProtocolID::Fs982u_Increment:
+        return QStringLiteral("周内毫秒,增量角X,增量角Y,增量角Z,增量速度X,增量速度Y,增量速度Z\n");
     default:
         return QString();
     }
@@ -103,6 +147,56 @@ QString Eb614DebugParser::formatFrameFor(ProtocolID pid, const ParsedFrame &f)
         c << QString::number(d.gyro_scale[0], 'f', 6) << QString::number(d.gyro_scale[1], 'f', 6) << QString::number(d.gyro_scale[2], 'f', 6);
         c << QString::number(d.est_lever_arm[0], 'f', 6) << QString::number(d.est_lever_arm[1], 'f', 6) << QString::number(d.est_lever_arm[2], 'f', 6);
         c << QString::number(d.itow);
+        break;
+    }
+    case ProtocolID::Fs982u_DRTK: {
+        const auto &d = f.fs982uDrtk;
+        c << QString::number(d.itow)
+          << QString::number(d.fixtype)
+          << QString::number(d.heading, 'f', 6)
+          << QString::number(d.heading_std, 'f', 6)
+          << QString::number(d.pitch, 'f', 6)
+          << QString::number(d.pitch_std, 'f', 6)
+          << QString::number(d.length)
+          << QString::number(d.svnum);
+        break;
+    }
+    case ProtocolID::Fs982u_KF: {
+        const auto &d = f.fs982uKf;
+        const double R2D = 180.0 / 3.14159265358979323846;
+        for (int i = 0; i < 3;  ++i) c << QString::number(d.online_bias[i], 'f', 6);
+        for (int i = 0; i < 21; ++i) c << QString::number(d.pk[i], 'f', 6);
+        for (int i = 0; i < 6;  ++i) c << QString::number(d.innov[i], 'f', 6);
+        c << QString::number(d.att[0], 'f', 6) << QString::number(d.att[1], 'f', 6) << QString::number(d.att[2], 'f', 6);
+        // 速度原始单位为 cm/s
+        c << QString::number(d.vel[0] * 0.01, 'f', 6) << QString::number(d.vel[1] * 0.01, 'f', 6) << QString::number(d.vel[2] * 0.01, 'f', 6);
+        // 位置经纬度为弧度，高程为米
+        c << QString::number(d.pos[0] * R2D, 'f', 8) << QString::number(d.pos[1] * R2D, 'f', 8) << QString::number(d.pos[2], 'f', 3);
+        c << QString::number(d.gyro_bias[0], 'f', 6) << QString::number(d.gyro_bias[1], 'f', 6) << QString::number(d.gyro_bias[2], 'f', 6);
+        // 加表零偏原始单位为 mg
+        c << QString::number(d.acceel_bias[0] * 0.001, 'f', 6) << QString::number(d.acceel_bias[1] * 0.001, 'f', 6) << QString::number(d.acceel_bias[2] * 0.001, 'f', 6);
+        c << QString::number(d.gyro_scale[0], 'f', 6) << QString::number(d.gyro_scale[1], 'f', 6) << QString::number(d.gyro_scale[2], 'f', 6);
+        c << QString::number(d.est_lever_arm[0], 'f', 6) << QString::number(d.est_lever_arm[1], 'f', 6) << QString::number(d.est_lever_arm[2], 'f', 6);
+        c << QString::number(d.itow);
+        break;
+    }
+    case ProtocolID::Fs982u_Param: {
+        const auto &d = f.fs982uParam;
+        // 结构体全部是 4 字节字段且无填充，按 64 个槽位顺序取；第 22 个是 uint32
+        const float *v = reinterpret_cast<const float *>(&d);
+        for (int i = 0; i < 64; ++i) {
+            if (i == 21)
+                c << QString::number(d.CARRIER_TYPE);
+            else
+                c << QString::number(v[i], 'f', 6);
+        }
+        break;
+    }
+    case ProtocolID::Fs982u_Increment: {
+        const auto &d = f.fs982uIncrement;
+        c << QString::number(d.time_gps_ms);
+        for (int i = 0; i < 3; ++i) c << QString::number(d.angle[i], 'f', 6);
+        for (int i = 0; i < 3; ++i) c << QString::number(d.speed[i], 'f', 6);
         break;
     }
     default:

@@ -68,6 +68,12 @@ private:
     static void parseEb614Imu(const uint8_t *p, Eb614ImuData &out);
     static void parseEb614Gps(const uint8_t *p, Eb614GpsData &out);
     static void parseEb614Kf(const uint8_t *p, Eb614KfData &out);
+    // FS982U 扩展帧 (0x0112 复用 parseDebugDrtk)
+    static void parseFs982uKf(const uint8_t *p, Fs982uKfData &out);
+    static void parseFs982uParam(const uint8_t *p, Fs982uParamData &out);
+    static void parseFs982uIncrement(const uint8_t *p, Fs982uIncrementData &out);
+    static void parseRtcmRover(const uint8_t *p, RtcmRoverData &out);
+    static void parseTdcp(const uint8_t *p, TdcpData &out);
 
     // 小端读取工具（实现见 byteorder.h）
     static float readFloatLE(const uint8_t *p);

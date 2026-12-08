@@ -35,6 +35,10 @@ static bool frameTimeMs(const ParsedFrame &f, qint64 &ms, bool &usTimer)
     case ProtocolID::Eb614_IMU:       ms = f.eb614Imu.time_gps_ms;             return true;
     case ProtocolID::Eb614_GPS:       ms = f.eb614Gps.itow_pos;                return true;
     case ProtocolID::Eb614_KF:        ms = f.eb614Kf.itow;                     return true;
+    case ProtocolID::Fs982u_DRTK:     ms = f.fs982uDrtk.itow;                  return true;
+    case ProtocolID::Fs982u_KF:       ms = f.fs982uKf.itow;                    return true;
+    case ProtocolID::Fs982u_Increment: ms = f.fs982uIncrement.time_gps_ms;     return true;
+    case ProtocolID::Tdcp:            ms = qint64(f.tdcp.sow) * 1000;          return true;
     case ProtocolID::Can_RTK:         ms = qint64(f.canRtk.secondsOfDay * 1000.0);  return true;
     case ProtocolID::LsNav_Imu:       ms = f.lsNavImu.timeGpsMs;               return true;
     case ProtocolID::LsNav_Gps:       ms = f.lsNavGps.itow;                    return true;
