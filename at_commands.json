@@ -124,6 +124,57 @@
       ]
     },
     {
+      "name": "倾斜测绘指令",
+      "commands": [
+        { "command": "AT+GNSS_CARD=",         "description": "配置RTK板卡协议(UNICORE=诺瓦泰二进制/OEM=NMEA)",   "paramHint": "UNICORE 或 OEM" },
+        { "command": "AT+LEVER_ARM=",         "description": "天线相位中心相对IMU的杆臂(x,y,z,米)",              "paramHint": "例如 0.035,-0.05,-0.1" },
+        { "command": "AT+CLUB_VECTOR=",       "description": "对中杆长(天线相位中心至杆底,x,y,z,米)",            "paramHint": "例如 0.0,0.0,2.03" },
+        { "command": "AT+IMU_AXIS=",          "description": "安装坐标系(101~124,101为默认前右下)",              "paramHint": "例如 101" },
+        { "command": "AT+SETSURVEY",          "description": "开启倾斜测绘数据协议 0x0166(默认10Hz)",            "paramHint": "" },
+        { "command": "AT+SET_SURVEY=OFF",     "description": "关闭倾斜测绘数据协议 0x0166",                      "paramHint": "" },
+        { "command": "AT+OUTRATE=",           "description": "倾斜测绘数据更新率(最大100Hz;新版可带口序号)",     "paramHint": "例如 100 或 10,0(0=1+2口/1口/2口)" },
+        { "command": "AT+START_INIT",         "description": "倾斜测量初始化(固定解后前后摇摆杆至精度因子<0.6)", "paramHint": "" },
+        { "command": "AT+INST_CALIB=3",       "description": "使能安装偏差角标定(按摇杆进度25/50/75/100%)",       "paramHint": "" },
+        { "command": "AT+CALIB_STOP",         "description": "中止标定/退出标定状态",                            "paramHint": "" },
+        { "command": "AT+POS_FLAG=",          "description": "0x0166输出坐标(0=杆底/6=激光点/8=下视光斑)",       "paramHint": "例如 0" },
+        { "command": "AT+ATT_OUTPUT=ON",      "description": "开启姿态协议 0x0168 输出",                          "paramHint": "" },
+        { "command": "AT+ATT_OUTPUT=OFF",     "description": "关闭姿态协议 0x0168 输出",                          "paramHint": "" },
+        { "command": "AT+ATT_RATE=",          "description": "姿态协议 0x0168 输出频率(Hz)",                     "paramHint": "例如 10" },
+        { "command": "AT+SETLASER",           "description": "开启激光数据协议 0x0146(默认5Hz)",                 "paramHint": "" },
+        { "command": "AT+UNSETLASER",         "description": "关闭激光数据协议 0x0146",                          "paramHint": "" },
+        { "command": "AT+LASER_ARM=",         "description": "激光发射源相对IMU的杆臂(x,y,z,米)",                "paramHint": "例如 0.02,0.05,-0.03" },
+        { "command": "AT+SETBAUD=",           "description": "IMU串口1/2波特率(115200~1500000)",                 "paramHint": "例如 460800 或 460800,0(0=1+2口/1口/2口)" },
+        { "command": "AT+RTKBAUD=",           "description": "接收RTK串口(串口3)波特率,保存后重启生效",           "paramHint": "115200 或 460800" },
+        { "command": "AT+VERSION",            "description": "查询版本号",                                        "paramHint": "" },
+        { "command": "AT+CONFIG",             "description": "查询当前全部配置",                                  "paramHint": "" },
+        { "command": "AT+SAVE",               "description": "保存参数到Flash",                                   "paramHint": "" }
+      ]
+    },
+    {
+      "name": "农机AT指令",
+      "commands": [
+        { "command": "AT+LEVER_ARM_DISABLE",  "description": "关闭自动杆臂测量",                "paramHint": "" },
+        { "command": "AT+CAR_TYPE=",          "description": "车辆类型(1正常/-1后轮)",          "paramHint": "例如 1" },
+        { "command": "AT+614P=",              "description": "双天线/前轮IMU配置",              "paramHint": "例如 100" },
+        { "command": "AT+WHEEL_RATE_CF=",     "description": "前轮转角反馈滤波系数",            "paramHint": "例如 0.1" },
+        { "command": "AT+WHEEL_RK",           "description": "前轮转角R阵调节",                 "paramHint": "" },
+        { "command": "AT+SINGLE_INIT=",       "description": "单点初始化(0关/1开)",              "paramHint": "例如 1" },
+        { "command": "AT+HEADING_CORRECTION=","description": "低速系数(1~10)",                   "paramHint": "例如 5" },
+        { "command": "AT+SLOPE=",             "description": "坡度场景配置",                     "paramHint": "例如 0.05" },
+        { "command": "AT+SETAG",              "description": "输出AG数据流",                     "paramHint": "" },
+        { "command": "AT+SETAHRS",            "description": "输出AHRS数据",                    "paramHint": "" },
+        { "command": "AT+KSXT=",              "description": "KSXT报文频率",                     "paramHint": "例如 50" },
+        { "command": "AT+SETE3",              "description": "联适协议输出",                     "paramHint": "" },
+        { "command": "AT+SETS1",              "description": "S1联适协议",                       "paramHint": "" },
+        { "command": "AT+CAN_ODR=",           "description": "CAN输出频率",                      "paramHint": "例如 50" },
+        { "command": "AT+SET_CAN_REVERSE=",   "description": "CAN输出配置(0通用/99联适)",        "paramHint": "例如 0" },
+        { "command": "AT+GNSS_CARD=",         "description": "RTK协议(OEM/UNICORE)",             "paramHint": "例如 UNICORE" },
+        { "command": "AT+DRTK_USE=",          "description": "融合双天线数据",                   "paramHint": "例如 1" },
+        { "command": "AT+VEL_VAR_CONSTRAIN=", "description": "速度方差约束",                     "paramHint": "例如 0.01" },
+        { "command": "AT+NHC_RATE=",          "description": "NHC频率",                          "paramHint": "例如 20" }
+      ]
+    },
+    {
       "name": "凯芯KMD",
       "commands": [
         { "command": "$KMDVER",         "description": "查询产品信息(名称/版本/序列号)",        "paramHint": "", "format": "KMD" },
@@ -283,30 +334,6 @@
         { "command": "RTCM1084",           "description": "RTCM:GLO差分电文",                           "paramHint": "COM2 1", "format": "UNICORE" },
         { "command": "RTCM1094",           "description": "RTCM:Galileo差分电文",                       "paramHint": "COM2 1", "format": "UNICORE" },
         { "command": "RTCM1124",           "description": "RTCM:BDS差分电文",                           "paramHint": "COM2 1", "format": "UNICORE" }
-      ]
-    },
-    {
-      "name": "农机AT指令(旧619/614)",
-      "commands": [
-        { "command": "AT+LEVER_ARM_DISABLE",  "description": "关闭自动杆臂测量",                "paramHint": "" },
-        { "command": "AT+CAR_TYPE=",          "description": "车辆类型(1正常/-1后轮)",          "paramHint": "例如 1" },
-        { "command": "AT+614P=",              "description": "双天线/前轮IMU配置",              "paramHint": "例如 100" },
-        { "command": "AT+WHEEL_RATE_CF=",     "description": "前轮转角反馈滤波系数",            "paramHint": "例如 0.1" },
-        { "command": "AT+WHEEL_RK",           "description": "前轮转角R阵调节",                 "paramHint": "" },
-        { "command": "AT+SINGLE_INIT=",       "description": "单点初始化(0关/1开)",              "paramHint": "例如 1" },
-        { "command": "AT+HEADING_CORRECTION=","description": "低速系数(1~10)",                   "paramHint": "例如 5" },
-        { "command": "AT+SLOPE=",             "description": "坡度场景配置",                     "paramHint": "例如 0.05" },
-        { "command": "AT+SETAG",              "description": "输出AG数据流",                     "paramHint": "" },
-        { "command": "AT+SETAHRS",            "description": "输出AHRS数据",                    "paramHint": "" },
-        { "command": "AT+KSXT=",              "description": "KSXT报文频率",                     "paramHint": "例如 50" },
-        { "command": "AT+SETE3",              "description": "联适协议输出",                     "paramHint": "" },
-        { "command": "AT+SETS1",              "description": "S1联适协议",                       "paramHint": "" },
-        { "command": "AT+CAN_ODR=",           "description": "CAN输出频率",                      "paramHint": "例如 50" },
-        { "command": "AT+SET_CAN_REVERSE=",   "description": "CAN输出配置(0通用/99联适)",        "paramHint": "例如 0" },
-        { "command": "AT+GNSS_CARD=",         "description": "RTK协议(OEM/UNICORE)",             "paramHint": "例如 UNICORE" },
-        { "command": "AT+DRTK_USE=",          "description": "融合双天线数据",                   "paramHint": "例如 1" },
-        { "command": "AT+VEL_VAR_CONSTRAIN=", "description": "速度方差约束",                     "paramHint": "例如 0.01" },
-        { "command": "AT+NHC_RATE=",          "description": "NHC频率",                          "paramHint": "例如 20" }
       ]
     },
     {
