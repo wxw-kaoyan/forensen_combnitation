@@ -30,7 +30,7 @@ enum class ProtocolID : uint16_t {
     NanfangLaser     = 0x0140,  // 南方激光      (payload 73B, 累加和校验)
     ZhdLaser         = 0x0446,  // 中海达激光    (payload 82B, 累加和校验)
     Attitude         = 0x0168,  // 姿态协议      (payload 36B)
-    Quat614P         = 0x0199,  // 614P-pro_四元数(payload 46B, 累加和校验)
+    Quat614P         = 0x0199,  // 614P-pro/INSPOSE 四元数 (总帧长56B, payload 46B, 累加和校验, 四元数存储序[x,y,z,w])
     Laser_Calib      = 0x0200,  // 激光标定      (payload 377B, 累加和校验)
     // ── DEBUG 调试数据流 (FORSENSE 619, 0x51~0x56) ──
     Debug_IMU        = 0x0051,  // 组合导航+IMU原始 (payload 86B)
@@ -165,6 +165,33 @@ inline QString im19StatusText(uint32_t status)
     return text;
 }
 
+// INSPOSE/614P-pro 系统状态字 (0x0199 帧 systemStatus 字段, uint16)
+// 位定义: bit0 IMU_INIT(1=已初始化) | bit1 RTK_VALID | bit2 DOP_ALARM(精度因子超限)
+//        | bit8 IMU_INIT_IN_PROGRESS(初始对准中), 其余保留填 0
+inline QString insposeStatusText(uint16_t status)
+{
+    QString text = QStringLiteral("0x")
+                 + QString::number(status, 16).toUpper().rightJustified(4, QLatin1Char('0'));
+
+    QStringList on;
+    if (status & 0x0001u)
+        on << QStringLiteral("IMU已初始化");
+    else
+        on << QStringLiteral("IMU未初始化");
+    if (status & 0x0002u)
+        on << QStringLiteral("RTK有效");
+    if (status & 0x0004u)
+        on << QStringLiteral("精度因子超限");
+    if (status & 0x0100u)
+        on << QStringLiteral("初始对准中");
+    if (status & ~(0x0001u | 0x0002u | 0x0004u | 0x0100u))
+        on << QStringLiteral("保留位非0");
+
+    if (!on.isEmpty())
+        text += QStringLiteral("(%1)").arg(on.join(QLatin1Char('|')));
+    return text;
+}
+
 // IM19 时间字段 hhmmss.ss → 一天内的秒数（0~86400），用于丢帧统计与排序
 inline double im19TimeOfDay(double hhmmss)
 {
@@ -224,7 +251,7 @@ inline const char* protocolName(ProtocolID pid) {
         case ProtocolID::NanfangLaser:  return "南方激光";
         case ProtocolID::ZhdLaser:      return "中海达激光";
         case ProtocolID::Attitude:      return "姿态";
-        case ProtocolID::Quat614P:      return "614P-pro_四元数";
+        case ProtocolID::Quat614P:      return "614P-pro/INSPOSE四元数";
         case ProtocolID::Laser_Calib:   return "激光标定(0x0200)";
         case ProtocolID::Debug_IMU:     return "调试-组合导航IMU(0x51)";
         case ProtocolID::Debug_GPS:     return "调试-GNSS定位(0x52)";
@@ -275,12 +302,17 @@ static constexpr uint8_t  kFrameSync1 = 0xAA;
 static constexpr uint8_t  kFrameSync2 = 0x55;
 static constexpr int      kHeaderSize = 6;  // sync1+sync2+id+length
 static constexpr int      kCrcSize    = 4;
+// payload 长度上限：超过即视为「伪同步」（数据里恰好出现 AA55+ID 撞出的假帧头），
+// 避免畸形长度一次性吞掉几十 KB。除 0x0101 IMU 大包（最大约 19.8KB）外，
+// 所有固定长度协议的 payload 都 < 400B，因此普通协议用 1024 严格兜底。
+static constexpr int      kMaxPayloadSize    = 1024;
+static constexpr int      kMaxPayloadSizeBig = 32768;   // 仅 0x0101（Eb614_IMU 大包）
 
 // ════════════════════════════════════════════════════════════════
 //  AHRS 基本模式 (ID=0x0002, payload=44B)
 // ════════════════════════════════════════════════════════════════
 struct AhRsBasic {
-    uint32_t timer;   // us
+    uint32_t timer;   // ms
     float    pitch;   // deg
     float    roll;    // deg
     float    yaw;     // deg
@@ -306,7 +338,7 @@ struct AhRsExtended {
 //  四元数模式 (ID=0x0023, payload=53B)
 // ════════════════════════════════════════════════════════════════
 struct QuaternionData {
-    uint32_t timer;   // us
+    uint32_t timer;   // ms
     float    qw;
     float    qx;
     float    qy;
@@ -582,19 +614,22 @@ struct LaserCalibData {
 };
 
 // ════════════════════════════════════════════════════════════════
-//  614P-pro 四元数 (ID=0x0199, payload=46B, 累加和校验)
+//  614P-pro / INSPOSE 四元数 (ID=0x0199, 总帧长 56B = 帧头6 + payload 46 + 累加和4)
+//  payload 布局: gpsWeekMs@0, lat@4, lon@12, alt@20, 四元数@24(存储序[x,y,z,w]),
+//                imuPrecision@40, systemStatus@44
+//  校验: 帧偏移 0~51 逐字节无符号累加取低 32 位, 存于帧尾 52~55 (uint32 LE)
 // ════════════════════════════════════════════════════════════════
 struct Quat614PData {
-    uint32_t gpsWeekMs;      // ms
-    double   insLat;         // deg, INS纬度
-    double   insLon;         // deg, INS经度
+    uint32_t gpsWeekMs;      // ms, GPS周内毫秒(诺瓦泰二进制板卡) / UTC日内毫秒(NMEA板卡)
+    double   insLat;         // deg, INS纬度 (正=北纬, 负=南纬)
+    double   insLon;         // deg, INS经度 (正=东经, 负=西经)
     float    insAlt;         // m,   INS高程
-    float    quatW;          // 四元数 w
-    float    quatX;          // 四元数 x
-    float    quatY;          // 四元数 y
-    float    quatZ;          // 四元数 z
-    float    imuPrecision;   // IMU精度因子
-    uint16_t systemStatus;   // 系统状态
+    float    quatX;          // 四元数 x (payload 偏移 24)
+    float    quatY;          // 四元数 y (payload 偏移 28)
+    float    quatZ;          // 四元数 z (payload 偏移 32)
+    float    quatW;          // 四元数 w (payload 偏移 36)
+    float    imuPrecision;   // IMU精度因子 (值越小位姿越可靠)
+    uint16_t systemStatus;   // 系统状态字 (位定义见 insposeStatusText)
 };
 
 // ════════════════════════════════════════════════════════════════

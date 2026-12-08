@@ -19,7 +19,7 @@ inline DataSet convertAhRsBasic(const QList<ParsedFrame> &frames, const QString 
     ds.sourceType = typeName;
     for (const auto &f : frames) {
         DataPoint dp;
-        dp.gpstMs = f.ahrsBasic.timer / 1000.0;  // us → ms
+        dp.gpstMs = f.ahrsBasic.timer;  // timer 单位即毫秒
         dp.roll   = f.ahrsBasic.roll;
         dp.pitch  = f.ahrsBasic.pitch;
         dp.yaw    = f.ahrsBasic.yaw;
@@ -43,7 +43,7 @@ inline DataSet convertAhRsExtended(const QList<ParsedFrame> &frames, const QStri
     ds.sourceType = typeName;
     for (const auto &f : frames) {
         DataPoint dp;
-        dp.gpstMs    = f.ahrsExtended.basic.timer / 1000.0;
+        dp.gpstMs    = f.ahrsExtended.basic.timer;
         dp.roll      = f.ahrsExtended.basic.roll;
         dp.pitch     = f.ahrsExtended.basic.pitch;
         dp.yaw       = f.ahrsExtended.basic.yaw;
@@ -68,7 +68,7 @@ inline DataSet convertQuaternion(const QList<ParsedFrame> &frames, const QString
     ds.sourceType = typeName;
     for (const auto &f : frames) {
         DataPoint dp;
-        dp.gpstMs    = f.quat.timer / 1000.0;
+        dp.gpstMs    = f.quat.timer;
         dp.accelX    = f.quat.ax;
         dp.accelY    = f.quat.ay;
         dp.accelZ    = f.quat.az;

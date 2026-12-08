@@ -22,7 +22,7 @@ public:
 
     // PCANBasic.dll 是否可加载（驱动是否已安装）
     static bool isDriverAvailable();
-    // 即插即用通道列表（USB/PCI/PCC/LAN 各 16 个）
+    // 真实在线的通道列表（逐个查询 PCAN_CHANNEL_CONDITION，仅返回驱动确认存在的硬件）
     static QList<ChannelInfo> availableChannels();
     // 波特率列表（BTR0BTR1 码，5 kbit/s ~ 1 Mbit/s）
     static QList<BaudInfo> availableBaudrates();

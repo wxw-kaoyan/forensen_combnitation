@@ -10,7 +10,7 @@
 static QList<FieldDescriptor> ahrsBasicFields()
 {
     return {
-        {"Timer(us)",  [](const ParsedFrame &f) { return QString::number(f.ahrsBasic.timer); }},
+        {"Timer(ms)",  [](const ParsedFrame &f) { return QString::number(f.ahrsBasic.timer); }},
         {"Pitch(deg)", [](const ParsedFrame &f) { return QString::number(f.ahrsBasic.pitch,  'f', 6); }},
         {"Roll(deg)",  [](const ParsedFrame &f) { return QString::number(f.ahrsBasic.roll,   'f', 6); }},
         {"Yaw(deg)",   [](const ParsedFrame &f) { return QString::number(f.ahrsBasic.yaw,    'f', 6); }},
@@ -37,7 +37,7 @@ static QList<FieldDescriptor> ahrsExtendedFields()
 static QList<FieldDescriptor> quaternionFields()
 {
     return {
-        {"Timer(us)",  [](const ParsedFrame &f) { return QString::number(f.quat.timer); }},
+        {"Timer(ms)",  [](const ParsedFrame &f) { return QString::number(f.quat.timer); }},
         {"Qw",         [](const ParsedFrame &f) { return QString::number(f.quat.qw, 'f', 8); }},
         {"Qx",         [](const ParsedFrame &f) { return QString::number(f.quat.qx, 'f', 8); }},
         {"Qy",         [](const ParsedFrame &f) { return QString::number(f.quat.qy, 'f', 8); }},
@@ -235,14 +235,14 @@ static QList<FieldDescriptor> tiltMeasureFields()
         {"纬度(deg)",        [](const ParsedFrame &f) { return QString::number(f.tilt.lat, 'f', 7); }},
         {"经度(deg)",        [](const ParsedFrame &f) { return QString::number(f.tilt.lon, 'f', 7); }},
         {"高程(m)",          [](const ParsedFrame &f) { return QString::number(f.tilt.elev, 'f', 3); }},
-        {"激光偏角X",        [](const ParsedFrame &f) { return QString::number(f.tilt.laserBias[0]); }},
-        {"激光偏角Y",        [](const ParsedFrame &f) { return QString::number(f.tilt.laserBias[1]); }},
+        {"激光偏角X(deg)",    [](const ParsedFrame &f) { return QString::number(f.tilt.laserBias[0] / 1000.0, 'f', 4); }},
+        {"激光偏角Y(deg)",    [](const ParsedFrame &f) { return QString::number(f.tilt.laserBias[1] / 1000.0, 'f', 4); }},
         {"激光距离(mm)",     [](const ParsedFrame &f) { return QString::number(f.tilt.laserDist); }},
         {"采点数",           [](const ParsedFrame &f) { return QString::number(f.tilt.sampleCnt); }},
         {"坐标标志",         [](const ParsedFrame &f) { return QString::number(f.tilt.coordFlag); }},
-        {"温度(℃*100)",     [](const ParsedFrame &f) { return QString::number(f.tilt.temp); }},
-        {"横滚标准差",       [](const ParsedFrame &f) { return QString::number(f.tilt.rollStd); }},
-        {"俯仰标准差",       [](const ParsedFrame &f) { return QString::number(f.tilt.pitchStd); }},
+        {"温度(℃)",          [](const ParsedFrame &f) { return QString::number(f.tilt.temp / 100.0, 'f', 2); }},
+        {"横滚标准差(deg)",  [](const ParsedFrame &f) { return QString::number(f.tilt.rollStd / 100.0, 'f', 2); }},
+        {"俯仰标准差(deg)",  [](const ParsedFrame &f) { return QString::number(f.tilt.pitchStd / 100.0, 'f', 2); }},
         {"对中杆倾角(deg)", [](const ParsedFrame &f) { return QString::number(f.tilt.tiltRoll, 'f', 3); }},
         {"精度因子",         [](const ParsedFrame &f) { return QString::number(f.tilt.tiltPitch, 'f', 3); }},
         {"陀螺X(deg/s)",     [](const ParsedFrame &f) { return QString::number(f.tilt.gyroRaw[0], 'f', 4); }},
@@ -258,8 +258,8 @@ static QList<FieldDescriptor> tiltMeasureFields()
         {"GNSS定位",         [](const ParsedFrame &f) { return ParserBase::rtkStatusName(f.tilt.gnssFix); }},
         {"卫星数",           [](const ParsedFrame &f) { return QString::number(f.tilt.gnssSatCnt); }},
         {"RTK差分延时(s)",   [](const ParsedFrame &f) { return QString::number(f.tilt.rtkAge); }},
-        {"杆安装偏差X",      [](const ParsedFrame &f) { return QString::number(f.tilt.poleBias[0]); }},
-        {"杆安装偏差Y",      [](const ParsedFrame &f) { return QString::number(f.tilt.poleBias[1]); }},
+        {"杆安装偏差X(deg)",[](const ParsedFrame &f) { return QString::number(f.tilt.poleBias[0] / 1000.0, 'f', 4); }},
+        {"杆安装偏差Y(deg)",[](const ParsedFrame &f) { return QString::number(f.tilt.poleBias[1] / 1000.0, 'f', 4); }},
         {"方位角(deg)",      [](const ParsedFrame &f) { return QString::number(f.tilt.azimuth, 'f', 3); }},
         {"横滚角(deg)",      [](const ParsedFrame &f) { return QString::number(f.tilt.rollDeg, 'f', 3); }},
         {"俯仰角(deg)",      [](const ParsedFrame &f) { return QString::number(f.tilt.pitchDeg, 'f', 3); }},
@@ -386,7 +386,7 @@ static QList<FieldDescriptor> quat614PFields()
         {"四元数Y",        [](const ParsedFrame &f) { return QString::number(f.quat614p.quatY, 'f', 8); }},
         {"四元数Z",        [](const ParsedFrame &f) { return QString::number(f.quat614p.quatZ, 'f', 8); }},
         {"IMU精度因子",    [](const ParsedFrame &f) { return QString::number(f.quat614p.imuPrecision, 'f', 4); }},
-        {"系统状态",       [](const ParsedFrame &f) { return QStringLiteral("0x") + QString::number(f.quat614p.systemStatus, 16); }},
+        {"系统状态",       [](const ParsedFrame &f) { return insposeStatusText(f.quat614p.systemStatus); }},
     };
 }
 
@@ -606,7 +606,7 @@ static QList<ProtocolDescriptor> ahrsDescriptors()
             QStringLiteral("AHRS基本"),
             ProtocolID::AHRS_Basic,
             false,
-            QStringLiteral("Timer(us),Pitch,Roll,Yaw,Ax(g),Ay(g),Az(g),Gx(dps),Gy(dps),Gz(dps),Temp(C)\n"),
+            QStringLiteral("Timer(ms),Pitch,Roll,Yaw,Ax(g),Ay(g),Az(g),Gx(dps),Gy(dps),Gz(dps),Temp(C)\n"),
             [](const QByteArray &d, bool s) { return genericFrameParse(ProtocolID::AHRS_Basic, d, s); },
             [](const ParsedFrame &f) -> QString {
                 const auto &d = f.ahrsBasic;
@@ -623,7 +623,7 @@ static QList<ProtocolDescriptor> ahrsDescriptors()
             QStringLiteral("AHRS扩展"),
             ProtocolID::AHRS_Extended,
             false,
-            QStringLiteral("Timer(us),Pitch,Roll,Yaw,Ax(g),Ay(g),Az(g),Gx(dps),Gy(dps),Gz(dps),Temp(C),Flag,Status\n"),
+            QStringLiteral("Timer(ms),Pitch,Roll,Yaw,Ax(g),Ay(g),Az(g),Gx(dps),Gy(dps),Gz(dps),Temp(C),Flag,Status\n"),
             [](const QByteArray &d, bool s) { return genericFrameParse(ProtocolID::AHRS_Extended, d, s); },
             [](const ParsedFrame &f) -> QString {
                 const auto &d = f.ahrsExtended;
@@ -642,7 +642,7 @@ static QList<ProtocolDescriptor> ahrsDescriptors()
             QStringLiteral("四元数"),
             ProtocolID::Quaternion,
             false,
-            QStringLiteral("Timer(us),Qw,Qx,Qy,Qz,Ax(g),Ay(g),Az(g),Gx,Gy,Gz,Temp(C),Flag,Status\n"),
+            QStringLiteral("Timer(ms),Qw,Qx,Qy,Qz,Ax(g),Ay(g),Az(g),Gx,Gy,Gz,Temp(C),Flag,Status\n"),
             [](const QByteArray &d, bool s) { return genericFrameParse(ProtocolID::Quaternion, d, s); },
             [](const ParsedFrame &f) -> QString {
                 const auto &d = f.quat;
@@ -767,23 +767,23 @@ static QList<ProtocolDescriptor> agDescriptors()
             QStringLiteral("倾斜测量"),
             ProtocolID::TiltMeasure,
             false,
-            QStringLiteral("纬度(deg),经度(deg),高程(m),激光偏角X,激光偏角Y,激光距离(mm),采点数,坐标标志,温度(℃*100),横滚标准差,俯仰标准差,对中杆倾角(deg),精度因子,陀螺X(deg/s),陀螺Y(deg/s),陀螺Z(deg/s),加表X(g),加表Y(g),加表Z(g),时间戳,系统状态,当前杆长(mm),标定进度(%),GNSS定位,卫星数,RTK差分延时(s),杆安装偏差X,杆安装偏差Y,方位角(deg),横滚角(deg),俯仰角(deg),航向角(deg)\n"),
+            QStringLiteral("纬度(deg),经度(deg),高程(m),激光偏角X(deg),激光偏角Y(deg),激光距离(mm),采点数,坐标标志,温度(℃),横滚标准差(deg),俯仰标准差(deg),对中杆倾角(deg),精度因子,陀螺X(deg/s),陀螺Y(deg/s),陀螺Z(deg/s),加表X(g),加表Y(g),加表Z(g),时间戳,系统状态,当前杆长(mm),标定进度(%),GNSS定位,卫星数,RTK差分延时(s),杆安装偏差X(deg),杆安装偏差Y(deg),方位角(deg),横滚角(deg),俯仰角(deg),航向角(deg)\n"),
             [](const QByteArray &d, bool s) { return genericFrameParse(ProtocolID::TiltMeasure, d, s); },
             [](const ParsedFrame &f) -> QString {
                 const auto &d = f.tilt;
                 return QStringLiteral("%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,%16,%17,%18,%19,%20,%21,%22,%23,%24,%25,%26,%27,%28,%29,%30,%31,%32\n")
                     .arg(d.lat, 0, 'f', 7).arg(d.lon, 0, 'f', 7).arg(d.elev, 0, 'f', 3)
-                    .arg(d.laserBias[0]).arg(d.laserBias[1])
+                    .arg(d.laserBias[0] / 1000.0, 0, 'f', 4).arg(d.laserBias[1] / 1000.0, 0, 'f', 4)
                     .arg(d.laserDist).arg(d.sampleCnt).arg(d.coordFlag)
-                    .arg(d.temp)
-                    .arg(d.rollStd).arg(d.pitchStd)
+                    .arg(d.temp / 100.0, 0, 'f', 2)
+                    .arg(d.rollStd / 100.0, 0, 'f', 2).arg(d.pitchStd / 100.0, 0, 'f', 2)
                     .arg(d.tiltRoll, 0, 'f', 3).arg(d.tiltPitch, 0, 'f', 3)
                     .arg(d.gyroRaw[0], 0, 'f', 4).arg(d.gyroRaw[1], 0, 'f', 4).arg(d.gyroRaw[2], 0, 'f', 4)
                     .arg(d.accelRaw[0], 0, 'f', 4).arg(d.accelRaw[1], 0, 'f', 4).arg(d.accelRaw[2], 0, 'f', 4)
                     .arg(d.timestamp).arg(d.sysStatus).arg(d.poleHeight)
                     .arg(d.solutionRate, 0, 'f', 3)
                     .arg(ParserBase::rtkStatusName(d.gnssFix)).arg(d.gnssSatCnt).arg(d.rtkAge)
-                    .arg(d.poleBias[0]).arg(d.poleBias[1])
+                    .arg(d.poleBias[0] / 1000.0, 0, 'f', 4).arg(d.poleBias[1] / 1000.0, 0, 'f', 4)
                     .arg(d.azimuth, 0, 'f', 3)
                     .arg(d.rollDeg, 0, 'f', 3).arg(d.pitchDeg, 0, 'f', 3).arg(d.yawDeg, 0, 'f', 3);
             },
@@ -901,20 +901,20 @@ static QList<ProtocolDescriptor> attitudeDescriptors()
             attitudeFields(),
         },
         {
-            QStringLiteral("614P-pro_四元数"),
+            QStringLiteral("614P-pro/INSPOSE_四元数"),
             ProtocolID::Quat614P,
             true,  // 使用累加和校验而非 CRC32，默认跳过
             QStringLiteral("GPS周内毫秒(ms),INS纬度,INS经度,INS高程(m),QuatW,QuatX,QuatY,QuatZ,IMU精度因子,系统状态\n"),
             [](const QByteArray &d, bool s) { return genericFrameParse(ProtocolID::Quat614P, d, s); },
             [](const ParsedFrame &f) -> QString {
                 const auto &q = f.quat614p;
-                return QStringLiteral("%1,%2,%3,%4,%5,%6,%7,%8,%9,0x%10\n")
+                return QStringLiteral("%1,%2,%3,%4,%5,%6,%7,%8,%9,%10\n")
                     .arg(q.gpsWeekMs)
                     .arg(q.insLat, 0, 'f', 8).arg(q.insLon, 0, 'f', 8).arg(q.insAlt, 0, 'f', 3)
                     .arg(q.quatW, 0, 'f', 8).arg(q.quatX, 0, 'f', 8)
                     .arg(q.quatY, 0, 'f', 8).arg(q.quatZ, 0, 'f', 8)
                     .arg(q.imuPrecision, 0, 'f', 4)
-                    .arg(q.systemStatus, 0, 16);
+                    .arg(insposeStatusText(q.systemStatus));
             },
             quat614PFields(),
         },

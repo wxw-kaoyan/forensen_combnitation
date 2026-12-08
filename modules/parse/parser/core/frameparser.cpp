@@ -86,9 +86,15 @@ int FrameParser::findNextFrame(const QByteArray &data, int startPos)
 bool FrameParser::isFrameComplete(const uint8_t *p, int availableBytes)
 {
     if (availableBytes < kHeaderSize) return false;
-    // 读取 payload 长度 (offset 4-5, little-endian)
+    // 读取帧 ID 与 payload 长度 (offset 2-3 / 4-5, little-endian)
+    const uint16_t frameId = static_cast<uint16_t>(p[2]) |
+                             (static_cast<uint16_t>(p[3]) << 8);
     uint16_t payloadLen = static_cast<uint16_t>(p[4]) |
                           (static_cast<uint16_t>(p[5]) << 8);
+    // 只有 0x0101(IMU 大包) 允许到 32KB，其余固定长度协议 payload 都 < 400B；
+    // 超限说明是数据里撞出来的假帧头，交给调用方逐字节重同步。
+    const int maxLen = (frameId == 0x0101) ? kMaxPayloadSizeBig : kMaxPayloadSize;
+    if (payloadLen > maxLen) return false;
     int totalLen = kHeaderSize + payloadLen + kCrcSize;
     return availableBytes >= totalLen;
 }
@@ -474,10 +480,12 @@ void FrameParser::parseQuat614P(const uint8_t *p, Quat614PData &out)
     out.insLat       = readDoubleLE(p + 4);
     out.insLon       = readDoubleLE(p + 12);
     out.insAlt       = readFloatLE(p + 20);
-    out.quatW        = readFloatLE(p + 24);
-    out.quatX        = readFloatLE(p + 28);
-    out.quatY        = readFloatLE(p + 32);
-    out.quatZ        = readFloatLE(p + 36);
+    // 四元数在 payload 偏移 24/28/32/36，实际存储序为 [x, y, z, w]
+    // （已用 1678 帧 0x0199 与 0x0166 姿态角逐一比对验证，误差 0.0000°）
+    out.quatX        = readFloatLE(p + 24);
+    out.quatY        = readFloatLE(p + 28);
+    out.quatZ        = readFloatLE(p + 32);
+    out.quatW        = readFloatLE(p + 36);
     out.imuPrecision = readFloatLE(p + 40);
     out.systemStatus = readU16LE(p + 44);
 }

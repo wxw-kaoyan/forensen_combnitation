@@ -6,7 +6,8 @@
 //  丢数统计 — 从「帧内时间戳」判断是否有帧丢失，适用于所有带时间戳的协议
 //    各协议的时间字段不同，这里统一换算成毫秒：
 //      · 周内毫秒类 → 跨周时补 604800000 ms
-//      · µs 计数器类（AHRS/四元数）→ 2^32 µs 回绕时补 4294967 ms
+//      · AHRS/四元数 timer 实测为毫秒（100Hz 记录步长 10，见 100HZ存储.log）
+//      · µs 计数器类 → 2^32 µs 回绕时补 4294967 ms
 //      · 秒类（CAN ASC/TRC 行首时间、CAN-RTK 天内秒）→ ×1000
 //    正常间隔取相邻间隔的中位数（自适应，不写死帧率），
 //    dt > 1.5×间隔 判为丢数，丢帧数 = round(dt/间隔) - 1
@@ -15,9 +16,9 @@ static bool frameTimeMs(const ParsedFrame &f, qint64 &ms, bool &usTimer)
 {
     usTimer = false;
     switch (f.protocol) {
-    case ProtocolID::AHRS_Basic:      ms = qint64(f.ahrsBasic.timer) / 1000;   usTimer = true; return true;
-    case ProtocolID::AHRS_Extended:   ms = qint64(f.ahrsExtended.basic.timer) / 1000; usTimer = true; return true;
-    case ProtocolID::Quaternion:      ms = qint64(f.quat.timer) / 1000;        usTimer = true; return true;
+    case ProtocolID::AHRS_Basic:      ms = qint64(f.ahrsBasic.timer);          return true;
+    case ProtocolID::AHRS_Extended:   ms = qint64(f.ahrsExtended.basic.timer); return true;
+    case ProtocolID::Quaternion:      ms = qint64(f.quat.timer);               return true;
     case ProtocolID::AG_Data:         ms = f.agData.gpsTime;                   return true;
     case ProtocolID::FusionResult:    ms = f.fusion.gpsWeekSecond;             return true;
     case ProtocolID::Nav_Append:      ms = f.navAppend.gpsWeekMs;              return true;
@@ -62,8 +63,8 @@ static void gapSummary(const QList<ParsedFrame> &frames, QString &block, QString
     if (n < 2)
         return;
 
-    QList<qint64> ts;
-    ts.reserve(n);
+    QList<qint64> raw;
+    raw.reserve(n);
     bool usTimer = false;
     for (int i = 0; i < n; ++i) {
         qint64 t = 0;
@@ -71,33 +72,87 @@ static void gapSummary(const QList<ParsedFrame> &frames, QString &block, QString
         if (!frameTimeMs(frames[i], t, us))
             return;                 // 该协议没有可用时间戳
         usTimer = us;
-        ts.append(t);
+        raw.append(t);
     }
 
-    // 回绕修正，保证时间单调
-    int backCount = 0;
-    for (int i = 1; i < n; ++i) {
-        const qint64 dt = ts[i] - ts[i - 1];
-        if (dt < 0) {
-            if (usTimer && -dt < 4500000)
-                ts[i] += 4294967;              // µs 计数器回绕（2^32 µs）
-            else if (-dt > 300000000)
-                ts[i] += 604800000;            // GPS 周回绕
-            else
-                ++backCount;                   // 时间戳回退（非回绕）
+    // 剔除坏段：日志撕裂 / 误同步会产生「跳到 0 或 3e9、随后又恢复正常」的时间戳块，
+    // 直接参与统计会把时间跨度、丢帧数放大成天文数字。
+    // 做法：以「最近一个有效帧」为基准，若某帧偏离基准超过 limit，
+    //       就向后找一个能回到基准的帧；两者之间的整段判为坏段剔除。
+    //       找不到回归（真实长间隔 / 设备重启）则保留，按其真实回退处理。
+    QList<qint64> positive;
+    positive.reserve(raw.size());
+    for (int i = 1; i < raw.size(); ++i) {
+        const qint64 d = raw[i] - raw[i - 1];
+        if (d > 0) positive.append(d);
+    }
+    qint64 baseStep = 0;
+    if (!positive.isEmpty()) {
+        std::sort(positive.begin(), positive.end());
+        baseStep = positive[positive.size() / 2];
+    }
+    // 合理步长上限：正常步长的 1 万倍；无基准时放宽到 24h
+    const qint64 limit = baseStep > 0 ? baseStep * 10000
+                                      : qint64(24) * 3600 * 1000;
+
+    const int m = raw.size();
+    QList<char> bad(m, 0);
+    int dropped = 0;
+    int lastGood = 0;
+    for (int i = 1; i < m; ++i) {
+        if (qAbs(raw[i] - raw[lastGood]) <= limit) {
+            lastGood = i;
+            continue;
+        }
+        int j = -1;
+        const int scanEnd = qMin(m, i + 2001);   // 坏段一般很短，限 2000 帧内找回归
+        for (int k = i + 1; k < scanEnd; ++k) {
+            if (qAbs(raw[k] - raw[lastGood]) <= limit) { j = k; break; }
+        }
+        if (j > 0) {
+            for (int t = i; t < j; ++t) {
+                if (!bad[t]) { bad[t] = 1; ++dropped; }
+            }
+            lastGood = j;
+            i = j;                    // 回归帧本身有效，循环 ++i 后从 j+1 继续
+        } else {
+            lastGood = i;             // 真实长间隔或设备重启：保留该帧
         }
     }
 
+    QList<qint64> ts;
+    ts.reserve(m - dropped);
+    for (int i = 0; i < m; ++i)
+        if (!bad[i]) ts.append(raw[i]);
+
+    const int tn = ts.size();
+    if (tn < 2)
+        return;
+
+    // 回绕修正，保证时间单调（仅在前一帧确实位于周界/计数器末端时才补偿）
+    int backCount = 0;
+    for (int i = 1; i < tn; ++i) {
+        const qint64 dt = ts[i] - ts[i - 1];
+        if (dt >= 0)
+            continue;
+        if (usTimer && -dt < 4500000)
+            ts[i] += 4294967;                       // µs 计数器回绕（2^32 µs）
+        else if (ts[i - 1] >= 600000000 && ts[i] < 5000000)
+            ts[i] += 604800000;                     // GPS 周回绕（前帧确在周界附近）
+        else
+            ++backCount;                            // 时间戳回退（非回绕）
+    }
+
     QList<qint64> dts;
-    dts.reserve(n - 1);
-    for (int i = 1; i < n; ++i)
+    dts.reserve(tn - 1);
+    for (int i = 1; i < tn; ++i)
         dts.append(ts[i] - ts[i - 1]);
     std::sort(dts.begin(), dts.end());
 
-    const qint64 interval = dts[dts.size() / 2];   // 中位间隔
+    const qint64 interval = dts.isEmpty() ? 0 : dts[dts.size() / 2];   // 中位间隔
     qint64 maxGap = 0, totalLost = 0;
     int abnormal = 0;
-    for (int i = 1; i < n; ++i) {
+    for (int i = 1; i < tn; ++i) {
         const qint64 dt = ts[i] - ts[i - 1];
         if (dt > maxGap) maxGap = dt;
         if (interval > 0 && dt * 2 > interval * 3) {
@@ -106,12 +161,16 @@ static void gapSummary(const QList<ParsedFrame> &frames, QString &block, QString
         }
     }
 
-    const qint64 span = ts.last() - ts.first();
-    const double hz = span > 0 ? 1000.0 * (n - 1) / double(span) : 0.0;
+    qint64 span = ts.last() - ts.first();
+    if (span < 0)   // 途中发生过设备重启类回退，退化为「帧数×中位间隔」估计
+        span = qint64(tn - 1) * (interval > 0 ? interval : 1);
+    const double hz = span > 0 ? 1000.0 * (tn - 1) / double(span) : 0.0;
 
-    const QString verdict = (totalLost == 0 && abnormal == 0)
-            ? QStringLiteral("无丢数，数据完整")
-            : QStringLiteral("存在丢数");
+    const QString verdict = (interval <= 0)
+            ? QStringLiteral("时间戳无变化，无法判定")
+            : ((totalLost == 0 && abnormal == 0)
+               ? QStringLiteral("无丢数，数据完整")
+               : QStringLiteral("存在丢数"));
 
     brief = QStringLiteral("丢帧:%1 间隔%2ms 平均%3Hz %4")
                 .arg(totalLost).arg(interval)
@@ -127,8 +186,9 @@ static void gapSummary(const QList<ParsedFrame> &frames, QString &block, QString
         "  最大间隔   : %6 ms\n"
         "  异常间隔   : %7 处\n"
         "  时间回退   : %8 次\n"
-        "  丢帧总数   : %9\n"
-        "  结论       : %10\n"
+        "  剔除坏帧   : %9 个\n"
+        "  丢帧总数   : %10\n"
+        "  结论       : %11\n"
         "────────────────────────────────────────\n")
             .arg(ParserBase::protocolNameStatic(frames.first().protocol))
             .arg(n)
@@ -138,6 +198,7 @@ static void gapSummary(const QList<ParsedFrame> &frames, QString &block, QString
             .arg(maxGap)
             .arg(abnormal)
             .arg(backCount)
+            .arg(dropped)
             .arg(totalLost)
             .arg(verdict);
 }

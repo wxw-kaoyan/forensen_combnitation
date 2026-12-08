@@ -34,6 +34,12 @@ constexpr quint32 PCAN_ERROR_INITIALIZE  = 0x100000;
 constexpr quint32 kBusErrMask = PCAN_ERROR_BUSLIGHT | PCAN_ERROR_BUSHEAVY
                               | PCAN_ERROR_BUSWARNING;
 
+// 通道条件查询（CAN_GetValue）
+constexpr quint32 PCAN_CHANNEL_CONDITION   = 0x0D;  // 返回值：0=不存在 1=可用 2=被占用(3=二者)
+constexpr quint32 PCAN_HARDWARE_NAME       = 0x0E;  // char[32]，硬件型号名
+constexpr quint32 PCAN_CHANNEL_UNAVAILABLE = 0x00;
+constexpr quint32 PCAN_CHANNEL_OCCUPIED    = 0x02;
+
 // 波特率代码（BTR0BTR1）
 struct BaudEntry { quint16 code; const char *name; };
 constexpr BaudEntry kBaudTable[] = {
@@ -74,6 +80,8 @@ using CanReadFn         = quint32 (__stdcall *)(quint8 channel, PcanMsg *msg,
                                                 PcanTimestamp *ts);
 using CanWriteFn        = quint32 (__stdcall *)(quint8 channel, const PcanMsg *msg);
 using CanGetStatusFn    = quint32 (__stdcall *)(quint8 channel);
+using CanGetValueFn     = quint32 (__stdcall *)(quint8 channel, quint32 parameter,
+                                                void *buffer, quint32 bufferLength);
 using CanGetErrorTextFn = quint32 (__stdcall *)(quint32 status, quint16 lang,
                                                 char *buffer);
 
@@ -86,6 +94,7 @@ struct Api
     CanReadFn         read         = nullptr;
     CanWriteFn        write        = nullptr;
     CanGetStatusFn    getStatus    = nullptr;
+    CanGetValueFn     getValue     = nullptr;
     CanGetErrorTextFn errorText    = nullptr;
 };
 
@@ -124,6 +133,7 @@ bool PcanConnection::loadApi()
     g_api.read         = reinterpret_cast<CanReadFn>(lib.resolve("CAN_Read"));
     g_api.write        = reinterpret_cast<CanWriteFn>(lib.resolve("CAN_Write"));
     g_api.getStatus    = reinterpret_cast<CanGetStatusFn>(lib.resolve("CAN_GetStatus"));
+    g_api.getValue     = reinterpret_cast<CanGetValueFn>(lib.resolve("CAN_GetValue"));
     g_api.errorText    = reinterpret_cast<CanGetErrorTextFn>(lib.resolve("CAN_GetErrorText"));
     g_api.ok = g_api.initialize && g_api.uninitialize && g_api.read && g_api.write;
     return g_api.ok;
@@ -136,8 +146,12 @@ bool PcanConnection::isDriverAvailable()
 
 QList<PcanConnection::ChannelInfo> PcanConnection::availableChannels()
 {
-    // 即插即用通道；ISA 为非即插即用（需 IO 口与中断参数），不提供
+    // 真实探测：对每个候选句柄查询 PCAN_CHANNEL_CONDITION，
+    // 只有驱动确认存在的通道才返回（不再无脑列 64 个假通道）。
     QList<ChannelInfo> list;
+    if (!loadApi() || !g_api.getValue)
+        return list;
+
     const struct { quint8 base; int count; const char *family; } families[] = {
         {0x51, 16, "USB"},
         {0x41, 16, "PCI"},
@@ -147,10 +161,26 @@ QList<PcanConnection::ChannelInfo> PcanConnection::availableChannels()
     for (const auto &f : families) {
         for (int i = 0; i < f.count; ++i) {
             const quint8 handle = quint8(f.base + i);
-            list.append({ handle,
-                          QStringLiteral("%1%2 (%3)")
-                              .arg(QString::fromLatin1(f.family)).arg(i + 1)
-                              .arg(channelHexName(handle)) });
+
+            quint32 cond = PCAN_CHANNEL_UNAVAILABLE;
+            const quint32 st = g_api.getValue(handle, PCAN_CHANNEL_CONDITION,
+                                              &cond, sizeof(cond));
+            if (st != PCAN_ERROR_OK || cond == PCAN_CHANNEL_UNAVAILABLE)
+                continue;   // 该句柄没有对应硬件
+
+            // 硬件型号名（如 "PCAN-USB"），取不到就回退到 USB1 这类通用名
+            char hw[64] = {};
+            QString name;
+            if (g_api.getValue(handle, PCAN_HARDWARE_NAME, hw, sizeof(hw)) == PCAN_ERROR_OK)
+                name = QString::fromLatin1(hw).trimmed();
+            if (name.isEmpty())
+                name = QStringLiteral("%1%2").arg(QString::fromLatin1(f.family)).arg(i + 1);
+
+            name += QStringLiteral(" (%1)").arg(channelHexName(handle));
+            if (cond & PCAN_CHANNEL_OCCUPIED)
+                name += QStringLiteral(" [占用]");
+
+            list.append({ handle, name });
         }
     }
     return list;

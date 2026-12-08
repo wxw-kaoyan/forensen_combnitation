@@ -448,6 +448,41 @@ private:
              | (static_cast<uint32_t>(p[3]) << 24);
     }
 
+public:
+    // ── 实时解析入口（供 CAN 通讯页复用）──────────────
+    // 按 29 位扩展帧 ID 判定属于哪张表：
+    //   末字节 = 设备地址（可变化，只比高 24 位）；
+    //   加表组内 0x19FFCE9B 是表12（周内秒），其余地址为表11（加表）；
+    //   经纬度组内 0x19CCFF9B 是表14（高程），其余地址为表13（经纬度）。
+    static ProtocolID classifyByCanId(uint32_t canId)
+    {
+        const quint8 addr = static_cast<quint8>(canId & 0xFFu);
+        const uint32_t grp = canId & kTxCanIdMask;
+        if (grp == kTxAttCanIdBase)   return ProtocolID::Tx_Att;
+        if (grp == kTxGyroCanIdBase)  return ProtocolID::Tx_Gyro;
+        if (grp == kTxAccelCanIdBase)
+            return (addr == 0x9B) ? ProtocolID::Tx_Sec : ProtocolID::Tx_Accel;
+        if (grp == kTxVelCanIdBase)   return ProtocolID::Tx_Vel;
+        if (grp == kTxPosCanIdBase)
+            return (addr == 0x9B) ? ProtocolID::Tx_Height : ProtocolID::Tx_Pos;
+        return ProtocolID::Unknown;
+    }
+
+    // 解一帧 8 字节 payload，写入 f 的对应 union 成员（f.frameId/protocol 由调用方填）
+    static bool decodeFrame(ProtocolID pid, const uint8_t d[8], double ts, ParsedFrame &f)
+    {
+        switch (pid) {
+        case ProtocolID::Tx_Att:    f.txAtt    = decodeAtt(d, ts);    return true;
+        case ProtocolID::Tx_Gyro:   f.txGyro   = decodeGyro(d, ts);   return true;
+        case ProtocolID::Tx_Accel:  f.txAccel  = decodeAccel(d, ts);  return true;
+        case ProtocolID::Tx_Sec:    f.txSec    = decodeSec(d, ts);    return true;
+        case ProtocolID::Tx_Pos:    f.txPos    = decodePos(d, ts);    return true;
+        case ProtocolID::Tx_Height: f.txHeight = decodeHeight(d, ts); return true;
+        case ProtocolID::Tx_Vel:    f.txVel    = decodeVel(d, ts);    return true;
+        default:                    return false;
+        }
+    }
+
     static TxAttData decodeAtt(const uint8_t d[8], double ts)
     {
         TxAttData v;
