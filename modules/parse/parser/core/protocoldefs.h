@@ -101,6 +101,17 @@ inline bool isEb614Protocol(ProtocolID pid) {
            v == 0x0112 || v == 0x0151 || v == 0x0160 || v == 0x0106;
 }
 
+// DEBUG 数据流（AG 0x51~0x56 + 614E-B/982U 调试 ID）
+inline bool isDebugStreamProtocol(ProtocolID pid) {
+    return isDebugProtocol(pid) || isEb614Protocol(pid);
+}
+
+// CAN 协议族（原极/菲曼 CAN 报文 + A3 CANFD）
+inline bool isCanFamilyProtocol(ProtocolID pid) {
+    uint16_t v = static_cast<uint16_t>(pid);
+    return v == 0xCD01 || (v >= 0xCD02 && v <= 0xCD06) || (v >= 0xCD09 && v <= 0xCD0F);
+}
+
 // 凯芯数据流 0x0109~0x0114
 inline bool isKaixinProtocol(ProtocolID pid) {
     uint16_t v = static_cast<uint16_t>(pid);
@@ -291,6 +302,23 @@ inline int expectedPayloadLen(ProtocolID pid) {
     }
 }
 
+// 同一协议存在新旧两种 payload 长度时的兼容判断。
+//   0x0167 NAV_APPEND：新固件 HDOP 为 f32（payload 141B）；
+//                     旧固件 HDOP 为 u8 （payload 138B，其后字段整体前移 3B）。
+inline bool acceptsPayloadLen(ProtocolID pid, int len) {
+    if (pid == ProtocolID::Nav_Append)
+        return len == 141 || len == 138;
+    const int e = expectedPayloadLen(pid);
+    return e == 0 || len == e;
+}
+
+// 解帧前的最小长度（越界保护）。多长度协议取较短的那个。
+inline int minPayloadLen(ProtocolID pid) {
+    if (pid == ProtocolID::Nav_Append)
+        return 138;
+    return expectedPayloadLen(pid);
+}
+
 // 帧尾写字节累加和（非 CRC32）的协议：CRC32 校验对其不适用，跳过强校验。
 inline bool usesSumChecksum(ProtocolID pid) {
     switch (pid) {
@@ -319,19 +347,19 @@ inline const char* protocolName(ProtocolID pid) {
         case ProtocolID::Attitude:      return "姿态";
         case ProtocolID::Quat614P:      return "614P-pro/INSPOSE四元数";
         case ProtocolID::Laser_Calib:   return "激光标定(0x0200)";
-        case ProtocolID::Debug_IMU:     return "调试-组合导航IMU(0x51)";
-        case ProtocolID::Debug_GPS:     return "调试-GNSS定位(0x52)";
-        case ProtocolID::Debug_DRTK:    return "调试-双天线RTK(0x53)";
-        case ProtocolID::Debug_OD:      return "调试-轮速(0x54)";
-        case ProtocolID::Debug_KF:      return "调试-卡尔曼滤波(0x55)";
-        case ProtocolID::Debug_Param:   return "调试-参数(0x56)";
-        case ProtocolID::Eb614_IMU:     return "614E-B-IMU(0x0101)";
-        case ProtocolID::Eb614_GPS:     return "614E-B-GNSS(0x0111)";
-        case ProtocolID::Eb614_KF:      return "614E-B-KF(0x0131)";
-        case ProtocolID::Fs982u_DRTK:      return "982U-双天线航向(0x0112)";
-        case ProtocolID::Fs982u_KF:        return "982U-KF在线量(0x0151)";
-        case ProtocolID::Fs982u_Param:     return "982U-在线参数(0x0160)";
-        case ProtocolID::Fs982u_Increment: return "982U-增量数据(0x0106)";
+        case ProtocolID::Debug_IMU:     return "DEBUG-组合导航IMU 0x0051";
+        case ProtocolID::Debug_GPS:     return "DEBUG-GNSS定位 0x0052";
+        case ProtocolID::Debug_DRTK:    return "DEBUG-双天线RTK 0x0053";
+        case ProtocolID::Debug_OD:      return "DEBUG-轮速 0x0054";
+        case ProtocolID::Debug_KF:      return "DEBUG-卡尔曼滤波 0x0055";
+        case ProtocolID::Debug_Param:   return "DEBUG-参数 0x0056";
+        case ProtocolID::Eb614_IMU:     return "DEBUG-IMU 0x0101";
+        case ProtocolID::Eb614_GPS:     return "DEBUG-GNSS 0x0111";
+        case ProtocolID::Eb614_KF:      return "DEBUG-KF 0x0131";
+        case ProtocolID::Fs982u_DRTK:      return "DEBUG-双天线航向 0x0112";
+        case ProtocolID::Fs982u_KF:        return "DEBUG-KF在线量 0x0151";
+        case ProtocolID::Fs982u_Param:     return "DEBUG-在线参数 0x0160";
+        case ProtocolID::Fs982u_Increment: return "DEBUG-增量数据 0x0106";
         case ProtocolID::Rtcm_Rover:       return "RTCM转发(0x0188)";
         case ProtocolID::Tdcp:             return "TDCP调试(0x0199)";
         case ProtocolID::Kaixin_Data:   return "凯芯数据(0x0109~0x0114)";
@@ -500,7 +528,8 @@ struct FusionResult {
 //   129   双天线定位状态(u8) 130 副天线卫星数(u8)     131 双天线航向(f32)
 //   135   状态位(u16)        137 导航状态(u8)         138 预留(3B)
 //   147   帧级校验(u32，位于 payload 之外) = CRC32(初值1, 多项式0xEDB88320, 无最终异或, 覆盖 0~146)
-//  注：旧固件 HDOP 为 u8（payload 138B），现固件已改为 f32，其后的字段整体后移 3 字节。
+//  注：旧固件 HDOP 为 u8（payload 138B），现固件已改为 f32（141B），其后字段整体后移 3 字节。
+//      解析时按 payloadLen 自动分流：141B → 新布局，138B → 旧布局（见 parseNavAppend）。
 // ════════════════════════════════════════════════════════════════
 struct NavAppendData {
     uint16_t gpsWeek;          // GPS 周计数
@@ -1460,6 +1489,7 @@ struct ParsedFrame {
     ProtocolID protocol;
     uint16_t   frameId;
     uint16_t   payloadLength;
+    uint32_t   canId;           // CAN 原始 29 位 ID（非 CAN 帧为 0）
     uint32_t   crc32;           // 接收到的 CRC
     uint32_t   crc32Expected;   // 计算出的 CRC
     bool       crcOk;
@@ -1517,69 +1547,5 @@ struct ParsedFrame {
         TdcpData           tdcp;            // 0x0199 (61B)
     };
 };
-
-// ════════════════════════════════════════════════════════════════
-//  RTCM 3.x 帧定义
-// ════════════════════════════════════════════════════════════════
-static constexpr uint8_t  kRtcmPreamble = 0xD3;
-static constexpr int      kRtcmHeaderSize = 3;   // preamble + reserved + length
-static constexpr int      kRtcmCrcSize    = 3;   // CRC-24Q (3 bytes)
-
-struct RtcmHeader {
-    uint8_t  preamble;        // 0xD3
-    uint16_t payloadLength;   // 10-bit, 0-1023, 不含帧头和CRC
-};
-
-struct RtcmFrame {
-    int      offsetInFile;
-    uint16_t messageType;     // 12-bit 消息类型 (e.g. 1004, 1005, 1077, MSM4...)
-    uint16_t payloadLength;   // 变长数据字节数
-    uint32_t crcReceived;     // 接收到的 CRC-24Q
-    uint32_t crcExpected;     // 计算出的 CRC-24Q
-    bool     crcOk;
-};
-
-// CRC-24Q 参数 (多项式 0x864CFB)
-uint32_t computeRtcmCrc24Q(const uint8_t *data, int len);
-
-// 常见 RTCM 消息类型名称
-inline const char* rtcmMessageName(uint16_t msgType) {
-    switch (msgType) {
-        case 1001: return "GPS L1观测值";
-        case 1002: return "GPS L1扩展观测值";
-        case 1003: return "GPS L1/L2观测值";
-        case 1004: return "GPS L1/L2扩展观测值";
-        case 1005: return "基准站坐标(无高度)";
-        case 1006: return "基准站坐标(含天线高)";
-        case 1007: return "天线描述符";
-        case 1008: return "天线描述符+序列号";
-        case 1010: return "GLONASS L1观测值";
-        case 1011: return "GLONASS L1扩展";
-        case 1012: return "GLONASS L1/L2观测值";
-        case 1013: return "GLONASS L1/L2扩展";
-        case 1019: return "GPS星历";
-        case 1020: return "GLONASS星历";
-        case 1029: return "Unicode文本";
-        case 1033: return "接收机/天线描述";
-        case 1042: return "BDS星历";
-        case 1045: return "Galileo F/NAV星历";
-        case 1046: return "Galileo I/NAV星历";
-        case 1074: return "GPS MSM4(全周期)";
-        case 1075: return "GPS MSM5(全周期+扩展)";
-        case 1077: return "GPS MSM7(全周期+高精度)";
-        case 1084: return "GLONASS MSM4";
-        case 1085: return "GLONASS MSM5";
-        case 1087: return "GLONASS MSM7";
-        case 1094: return "Galileo MSM4";
-        case 1097: return "Galileo MSM7";
-        case 1104: return "SBAS MSM4";
-        case 1114: return "QZSS MSM4";
-        case 1124: return "BDS MSM4";
-        case 1125: return "BDS MSM5";
-        case 1127: return "BDS MSM7";
-        case 1230: return "GLONASS码相位偏差";
-        default:   return "未知";
-    }
-}
 
 #endif // PROTOCOLDEFS_H

@@ -28,8 +28,6 @@ private slots:
     void onProtocolComboActivated(int index);
     void onExportClicked();
     void onClearClicked();
-    void onNewCodeClicked();
-    void onDownsampleClicked();
 
 private:
     void setupProtocolCombo();
@@ -44,11 +42,10 @@ private:
     // ── 导出分流（onExportClicked 的各分支）──
     void exportAimrtBags();
     void exportKaixinCsv();
-    // 按帧 ID 列表拆分导出多个 CSV（DEBUG / 614E-B / 原极CAN / 原极CAN调试共用）
+    // 按数据中出现的帧类型拆分导出多个 CSV（DEBUG数据 / CAN协议 共用）
     void exportGroupedFrames(const QString &dialogTitle,
                              const QString &emptyHint,
-                             const QList<ProtocolID> &pids,
-                             const QList<QString> &names,
+                             const QList<ProtocolID> &order,
                              QString (*headerFn)(ProtocolID),
                              QString (*formatFn)(ProtocolID, const ParsedFrame &));
     void exportDefaultText();

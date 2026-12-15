@@ -19,7 +19,7 @@
 | **对比分析** | 多源数据时间对齐与比对，图表化展示 | `modules/analysis/compare` |
 | **常用工具** | 外部工具（Converter、rtkplot 等）的进程管理 | `common/toolprocess*` |
 | **PPS数据模拟** | 生成 PPS 脉冲与多种协议数据流，用于设备联试与上位机自测 | `modules/simulator` |
-| **OTA升级** | 固件升级：原极（`55 AA` 帧，串口）与元鼎 YModem（`FF FF` 命令帧，串口），含握手、擦除、分块烧写、CRC 校验、重启；CAN 链路预留 | `modules/ota` |
+| **OTA升级** | 固件升级：原极（`55 AA` 帧，串口），含握手、擦除、分块烧写、CRC 校验、重启；CAN 链路预留 | `modules/ota` |
 
 ---
 
@@ -147,7 +147,7 @@ cmake --build build/release --config Release -- -j 15
 - **协议注册表驱动**：解析模块通过 `ProtocolDescriptor` 注册表 + 工厂（`ParserFactory::createAll()`）统一创建解析器，新增标准帧协议只需在注册表加一条描述符，UI 下拉框自动出现新项。
 - **统一帧解析内核**：`FrameParser` 负责 AA55 帧的同步、长度校验、CRC32 与 payload 分发；各协议只关心自己的字段偏移。
 - **异步不阻塞 UI**：文件加载与解析在后台线程执行（`QtConcurrent` / `QFutureWatcher`），OTA 升级在独立 `QThread` 中运行，均可随时取消。
-- **统一连接抽象**：串口与 TCP 均封装为 `SerialConnection` / `TcpConnection`，NTRIP 转发与串口助手复用同一套连接对象；OTA 升级使用独立的 `SerialConnection` 实例与独立协议栈（`55 AA` 原极帧 / `FF FF` 元鼎 YModem），不与解析模块的 AA55 帧混用。
+- **统一连接抽象**：串口与 TCP 均封装为 `SerialConnection` / `TcpConnection`，NTRIP 转发与串口助手复用同一套连接对象；OTA 升级使用独立的 `SerialConnection` 实例与独立协议栈（`55 AA` 原极帧），不与解析模块的 AA55 帧混用。
 - **资源内嵌**：应用图标经 `res/icons.qrc`（运行时）与 `res/app_icon.rc`（可执行文件）双路径集成，窗口、任务栏、启动菜单图标统一。
 
 ---

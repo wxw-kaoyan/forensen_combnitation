@@ -95,6 +95,7 @@ public:
             ParsedFrame f;
             std::memset(&f, 0, sizeof(f));
             f.frameId       = static_cast<uint16_t>(r.id & 0xFFFF);
+            f.canId         = r.id;
             f.payloadLength = 8;
             f.crcOk         = true;
             f.offsetInFile  = out.size();
@@ -128,29 +129,29 @@ public:
         switch (pid) {
         case ProtocolID::Tx_Att:
             return QStringLiteral(
-                "时间(s),帧ID,横滚角(deg),俯仰角(deg),航向角(deg),航迹角(deg),"
+                "时间(s),CAN ID,横滚角(deg),俯仰角(deg),航向角(deg),航迹角(deg),"
                 "raw_roll,raw_pitch,raw_yaw,raw_track\n");
         case ProtocolID::Tx_Gyro:
             return QStringLiteral(
-                "时间(s),帧ID,gyro_x(deg/s),gyro_y(deg/s),gyro_z(deg/s),"
+                "时间(s),CAN ID,gyro_x(deg/s),gyro_y(deg/s),gyro_z(deg/s),"
                 "预留,raw_x,raw_y,raw_z\n");
         case ProtocolID::Tx_Accel:
             return QStringLiteral(
-                "时间(s),帧ID,acc_x(g),acc_y(g),acc_z(g),状态位,"
+                "时间(s),CAN ID,acc_x(g),acc_y(g),acc_z(g),状态位,"
                 "RTK板卡有效,PPS有效,前轮转角有效,前轮陀螺有效,RTK固定解,RTK定向固定解,航向已初始化,"
                 "raw_x,raw_y,raw_z\n");
         case ProtocolID::Tx_Sec:
             return QStringLiteral(
-                "时间(s),帧ID,周内秒(ms),估计天线安装偏差角(raw),速度方向(1前进/-1后退),预留,方向值\n");
+                "时间(s),CAN ID,周内秒(ms),估计天线安装偏差角(raw),速度方向(1前进/-1后退),预留,方向值\n");
         case ProtocolID::Tx_Pos:
             return QStringLiteral(
-                "时间(s),帧ID,经度(deg),纬度(deg),lon_raw,lat_raw\n");
+                "时间(s),CAN ID,经度(deg),纬度(deg),lon_raw,lat_raw\n");
         case ProtocolID::Tx_Height:
             return QStringLiteral(
-                "时间(s),帧ID,椭球高(m),周内秒(ms),height_raw\n");
+                "时间(s),CAN ID,椭球高(m),周内秒(ms),height_raw\n");
         case ProtocolID::Tx_Vel:
             return QStringLiteral(
-                "时间(s),帧ID,北向速度(m/s),东向速度(m/s),地向速度(m/s),地速(m/s),"
+                "时间(s),CAN ID,北向速度(m/s),东向速度(m/s),地向速度(m/s),地速(m/s),"
                 "raw_n,raw_e,raw_d,raw_g\n");
         default:
             return {};
@@ -164,7 +165,7 @@ public:
             const auto &d = f.txAtt;
             return QStringLiteral("%1,0x%2,%3,%4,%5,%6,%7,%8,%9,%10\n")
                 .arg(d.ascTime, 0, 'f', 6)
-                .arg(f.frameId, 4, 16, QLatin1Char('0'))
+                .arg(f.canId, 0, 16)
                 .arg(d.roll, 0, 'f', 3).arg(d.pitch, 0, 'f', 3)
                 .arg(d.yaw, 0, 'f', 3).arg(d.track, 0, 'f', 3)
                 .arg(d.raw[0]).arg(d.raw[1]).arg(d.raw[2]).arg(d.raw[3]);
@@ -173,7 +174,7 @@ public:
             const auto &d = f.txGyro;
             return QStringLiteral("%1,0x%2,%3,%4,%5,%6,%7,%8,%9\n")
                 .arg(d.ascTime, 0, 'f', 6)
-                .arg(f.frameId, 4, 16, QLatin1Char('0'))
+                .arg(f.canId, 0, 16)
                 .arg(d.gyro[0], 0, 'f', 4).arg(d.gyro[1], 0, 'f', 4).arg(d.gyro[2], 0, 'f', 4)
                 .arg(d.reserved)
                 .arg(d.raw[0]).arg(d.raw[1]).arg(d.raw[2]);
@@ -182,7 +183,7 @@ public:
             const auto &d = f.txAccel;
             return QStringLiteral("%1,0x%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,%16\n")
                 .arg(d.ascTime, 0, 'f', 6)
-                .arg(f.frameId, 4, 16, QLatin1Char('0'))
+                .arg(f.canId, 0, 16)
                 .arg(d.accel[0], 0, 'f', 4).arg(d.accel[1], 0, 'f', 4).arg(d.accel[2], 0, 'f', 4)
                 .arg(d.status)
                 .arg((d.status >> 0) & 1).arg((d.status >> 1) & 1)
@@ -195,7 +196,7 @@ public:
             const auto &d = f.txSec;
             return QStringLiteral("%1,0x%2,%3,%4,%5,%6,%7\n")
                 .arg(d.ascTime, 0, 'f', 6)
-                .arg(f.frameId, 4, 16, QLatin1Char('0'))
+                .arg(f.canId, 0, 16)
                 .arg(d.weekMs).arg(d.antBiasRaw)
                 .arg(txVelDirText(d.velDirection))
                 .arg(d.reserved).arg(int(d.velDirection));
@@ -204,7 +205,7 @@ public:
             const auto &d = f.txPos;
             return QStringLiteral("%1,0x%2,%3,%4,%5,%6\n")
                 .arg(d.ascTime, 0, 'f', 6)
-                .arg(f.frameId, 4, 16, QLatin1Char('0'))
+                .arg(f.canId, 0, 16)
                 .arg(d.lon, 0, 'f', 8).arg(d.lat, 0, 'f', 8)
                 .arg(d.lonRaw).arg(d.latRaw);
         }
@@ -212,14 +213,14 @@ public:
             const auto &d = f.txHeight;
             return QStringLiteral("%1,0x%2,%3,%4,%5\n")
                 .arg(d.ascTime, 0, 'f', 6)
-                .arg(f.frameId, 4, 16, QLatin1Char('0'))
+                .arg(f.canId, 0, 16)
                 .arg(d.height, 0, 'f', 4).arg(d.weekMs).arg(d.heightRaw);
         }
         case ProtocolID::Tx_Vel: {
             const auto &d = f.txVel;
             return QStringLiteral("%1,0x%2,%3,%4,%5,%6,%7,%8,%9,%10\n")
                 .arg(d.ascTime, 0, 'f', 6)
-                .arg(f.frameId, 4, 16, QLatin1Char('0'))
+                .arg(f.canId, 0, 16)
                 .arg(d.vn, 0, 'f', 3).arg(d.ve, 0, 'f', 3)
                 .arg(d.vd, 0, 'f', 3).arg(d.gspeed, 0, 'f', 3)
                 .arg(d.raw[0]).arg(d.raw[1]).arg(d.raw[2]).arg(d.raw[3]);

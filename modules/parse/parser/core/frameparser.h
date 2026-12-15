@@ -48,7 +48,7 @@ private:
     static void parseQuaternion(const uint8_t *p, QuaternionData &out);
     static void parseAGData(const uint8_t *p, AGData &out);
     static void parseFusionResult(const uint8_t *p, FusionResult &out);
-    static void parseNavAppend(const uint8_t *p, NavAppendData &out);
+    static void parseNavAppend(const uint8_t *p, int payloadLen, NavAppendData &out);
     static void parseTiltMeasure(const uint8_t *p, TiltMeasure &out);
     static void parseAttitude(const uint8_t *p, AttitudeData &out);
     static void parseQuat614P(const uint8_t *p, Quat614PData &out);

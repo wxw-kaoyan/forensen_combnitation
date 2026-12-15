@@ -105,6 +105,7 @@ void GinsEngine::reset(const GinsConfig &cfg)
     forceMode_       = MODE_UNKNOWN;
     posRejectRun_    = 0;
     velRejectRun_    = 0;
+    headingRejectRun_ = 0;
 
     debug_ = GinsDebug();
 }
@@ -210,6 +211,7 @@ void GinsEngine::step()
     debug_.gnssPosApplied = false;
     debug_.gnssVelApplied = false;
     debug_.headingApplied = false;
+    debug_.headingFromCourse = false;
 
     // ── 1. 取本周期内到达的 GNSS 观测 ──
     // 位置/速度/航向常常是同一历元分多路喂进来的（0x52 与 0x53 时间戳相同），
@@ -577,9 +579,37 @@ void GinsEngine::gnssUpdate(GnssObservation &obs)
         }
     }
 
-    // ── 双天线航向 ──
+    // ── 航向：双天线优先；无双天线时用单天线速度方向（course）──
+    double headingObs = 0.0;
+    double headingStd = 0.0;
+    bool   hasHeadingObs = false;
+    bool   headingFromCourse = false;
+
     if (cfg_.useHeading && obs.hasHeading) {
-        double dyaw = obs.heading - pvacur_.att.euler[2];
+        headingObs  = obs.heading;
+        headingStd  = obs.stdHeading;
+        hasHeadingObs = true;
+    }
+    else if (cfg_.useCourseHeading && obs.hasVel) {
+        // course 航向：载体沿速度方向运动，atan2(ve,vn) 即北向为 0 的方位角。
+        // 静止（或低速）时 course 无定义，直接不做更新，航向由陀螺保持。
+        const double vh = std::hypot(obs.vel[0], obs.vel[1]);
+        if (vh >= cfg_.courseHeadingMinSpeed) {
+            headingObs = std::atan2(obs.vel[1], obs.vel[0]) + cfg_.instYaw;
+
+            // 噪声 = 速度方向噪声(σv/v) 与 侧滑/手持摆动 的合成
+            double sv = 0.5 * (obs.stdVel[0] + obs.stdVel[1]);
+            if (sv < 1e-4) sv = 1e-4;
+            const double slip = cfg_.courseHeadingSideSlip;
+            headingStd = std::sqrt((sv / vh) * (sv / vh) + slip * slip);
+
+            hasHeadingObs = true;
+            headingFromCourse = true;
+        }
+    }
+
+    if (hasHeadingObs) {
+        double dyaw = headingObs - pvacur_.att.euler[2];
         while (dyaw > PI)  dyaw -= 2.0 * PI;
         while (dyaw < -PI) dyaw += 2.0 * PI;
 
@@ -591,12 +621,23 @@ void GinsEngine::gnssUpdate(GnssObservation &obs)
         H(0, PHI_ID + 2) = 1.0;
 
         Eigen::MatrixXd R(1, 1);
-        const double s = (obs.stdHeading > 1e-6) ? obs.stdHeading : 1e-6;
+        const double s = (headingStd > 1e-6) ? headingStd : 1e-6;
         R(0, 0) = s * s;
 
-        debug_.headingInnov   = dyaw;
+        debug_.headingInnov      = dyaw;
+        debug_.headingFromCourse = headingFromCourse;
         debug_.headingApplied =
             EKFUpdateGated(dz, H, R, cfg_.chi2Threshold1D, nullptr);
+
+        // 航向同样需要防锁死：初始航向偏差大时归一化新息必然超门限，
+        // 若一直拒绝，航向就永远拉不回来（单天线 course 航向尤其明显）。
+        if (debug_.headingApplied) {
+            headingRejectRun_ = 0;
+        } else if (++headingRejectRun_ >= cfg_.maxRejectRun) {
+            headingRejectRun_ = 0;
+            const double s = cfg_.headingCovInflationStd;
+            Cov_(PHI_ID + 2, PHI_ID + 2) += s * s;
+        }
     }
 
     obs.isValid = false;

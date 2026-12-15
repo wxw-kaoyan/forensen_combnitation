@@ -61,14 +61,13 @@ OtaPanel::OtaPanel(QWidget *parent)
     auto *refreshBtn = new QPushButton(QStringLiteral("刷新串口"));
     m_baudCombo = new QComboBox;
     m_baudCombo->setEditable(true);
-    m_baudCombo->addItem(QStringLiteral("0（自动探测）"));
     for (int b : {9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600})
         m_baudCombo->addItem(QString::number(b));
-    m_baudCombo->setCurrentText(QStringLiteral("0（自动探测）"));
+    m_baudCombo->setCurrentText(QStringLiteral("115200"));
     serLay->addWidget(new QLabel(QStringLiteral("串口:")));
     serLay->addWidget(m_portCombo);
     serLay->addWidget(refreshBtn);
-    serLay->addWidget(new QLabel(QStringLiteral("APP 波特率(0=自动):")));
+    serLay->addWidget(new QLabel(QStringLiteral("波特率:")));
     serLay->addWidget(m_baudCombo);
     serLay->addStretch();
     linkLay->addWidget(m_serialBox, 1, 0, 1, 4);
@@ -118,23 +117,12 @@ OtaPanel::OtaPanel(QWidget *parent)
     auto *fwGroup = new QGroupBox(QStringLiteral("固件"), this);
     auto *fwLay = new QVBoxLayout(fwGroup);
 
-    // 协议行：原极 OTA（55 AA）/ 元鼎 YModem
+    // 协议选项行（仅原极 55 AA 协议）
     auto *protoRow = new QHBoxLayout;
-    m_protocolCombo = new QComboBox;
-    m_protocolCombo->addItem(QStringLiteral("原极 OTA（55 AA 帧）"),
-                             int(OtaWorker::Protocol::YuanJi));
-    m_protocolCombo->addItem(QStringLiteral("元鼎 YModem OTA"),
-                             int(OtaWorker::Protocol::YuanDing));
-    m_blockSizeCombo = new QComboBox;
-    m_blockSizeCombo->addItem(QStringLiteral("1024 字节/块（STX）"), int(YModemOta::kBlock1024));
-    m_blockSizeCombo->addItem(QStringLiteral("128 字节/块（SOH）"), int(YModemOta::kBlock128));
     m_allowNoCrcCheck = new QCheckBox(
         QStringLiteral("固件文件名可无 #CRC（不做 CRC32 校验）"));
     m_allowNoCrcCheck->setChecked(true);
-    protoRow->addWidget(new QLabel(QStringLiteral("升级协议:")));
-    protoRow->addWidget(m_protocolCombo);
-    protoRow->addWidget(new QLabel(QStringLiteral("YModem 块大小:")));
-    protoRow->addWidget(m_blockSizeCombo);
+    protoRow->addWidget(new QLabel(QStringLiteral("升级协议: 原极 OTA（55 AA 帧）")));
     protoRow->addWidget(m_allowNoCrcCheck);
     protoRow->addStretch();
     fwLay->addLayout(protoRow);
@@ -142,7 +130,7 @@ OtaPanel::OtaPanel(QWidget *parent)
     auto *fwRow = new QHBoxLayout;
     m_fwEdit = new QLineEdit;
     m_fwEdit->setReadOnly(true);
-    m_fwEdit->setPlaceholderText(QStringLiteral("选择固件文件（原极 .firmware / 元鼎 .bin 均可）"));
+    m_fwEdit->setPlaceholderText(QStringLiteral("选择固件文件（.firmware）"));
     auto *browseBtn = new QPushButton(QStringLiteral("浏览..."));
     fwRow->addWidget(m_fwEdit);
     fwRow->addWidget(browseBtn);
@@ -187,14 +175,11 @@ OtaPanel::OtaPanel(QWidget *parent)
     connect(browseBtn, &QPushButton::clicked, this, &OtaPanel::onBrowseFirmware);
     connect(m_linkCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &OtaPanel::onLinkModeChanged);
-    connect(m_protocolCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, &OtaPanel::onProtocolChanged);
     connect(m_startBtn, &QPushButton::clicked, this, &OtaPanel::onStart);
     connect(m_versionBtn, &QPushButton::clicked, this, &OtaPanel::onReadVersion);
     connect(m_cancelBtn, &QPushButton::clicked, this, &OtaPanel::onCancel);
 
     refreshPorts();
-    onProtocolChanged(m_protocolCombo->currentIndex());
 }
 
 OtaPanel::~OtaPanel()
@@ -234,25 +219,11 @@ void OtaPanel::onLinkModeChanged(int index)
     m_versionBtn->setEnabled(serial && m_worker == nullptr);
 }
 
-void OtaPanel::onProtocolChanged(int index)
-{
-    Q_UNUSED(index);
-    const bool ym = (m_protocolCombo->currentData().toInt()
-                     == int(OtaWorker::Protocol::YuanDing));
-    m_blockSizeCombo->setEnabled(ym && m_worker == nullptr);
-    m_allowNoCrcCheck->setEnabled(!ym && m_worker == nullptr);
-    m_allowNoCrcCheck->setToolTip(
-        ym ? QStringLiteral("YModem 用 Block0 声明固件长度，不需要 #CRC")
-           : QString());
-    // YModem 由设备回 'C' 握手，不需要「自动进 BL」选项
-    m_autoResetCheck->setEnabled(!ym && m_worker == nullptr);
-}
-
 void OtaPanel::onBrowseFirmware()
 {
     QString path = QFileDialog::getOpenFileName(
         this, QStringLiteral("选择固件文件"), QString(),
-        QStringLiteral("固件文件 (*.firmware *.bin);;所有文件 (*)"));
+        QStringLiteral("固件文件 (*.firmware);;所有文件 (*)"));
     if (path.isEmpty())
         return;
     m_fwEdit->setText(path);
@@ -293,13 +264,8 @@ void OtaPanel::setRunning(bool running)
     m_serialBox->setEnabled(!running);
     m_canBox->setEnabled(!running);
     m_fwEdit->setEnabled(!running);
-    m_protocolCombo->setEnabled(!running);
-    m_allowNoCrcCheck->setEnabled(!running
-        && m_protocolCombo->currentData().toInt() != int(OtaWorker::Protocol::YuanDing));
-    m_blockSizeCombo->setEnabled(!running
-        && m_protocolCombo->currentData().toInt() == int(OtaWorker::Protocol::YuanDing));
-    m_autoResetCheck->setEnabled(!running
-        && m_protocolCombo->currentData().toInt() != int(OtaWorker::Protocol::YuanDing));
+    m_allowNoCrcCheck->setEnabled(!running);
+    m_autoResetCheck->setEnabled(!running);
     m_startBtn->setEnabled(!running);
     m_versionBtn->setEnabled(!running && m_linkCombo->currentData().toInt()
                                           == int(OtaWorker::Transport::Serial));
@@ -324,16 +290,7 @@ void OtaPanel::startWorker(bool versionOnly)
     OtaWorker::Config cfg;
     cfg.versionOnly = versionOnly;
     cfg.autoReset = m_autoResetCheck->isChecked();
-    cfg.protocol = OtaWorker::Protocol(m_protocolCombo->currentData().toInt());
-    cfg.ymodemBlockSize  = m_blockSizeCombo->currentData().toInt();
     cfg.allowNoNameCrc   = m_allowNoCrcCheck->isChecked();
-
-    if (cfg.protocol == OtaWorker::Protocol::YuanDing
-        && m_linkCombo->currentData().toInt() != int(OtaWorker::Transport::Serial)) {
-        QMessageBox::warning(this, QStringLiteral("提示"),
-                             QStringLiteral("元鼎 YModem 升级仅支持串口链路。"));
-        return;
-    }
 
     if (m_linkCombo->currentData().toInt() == int(OtaWorker::Transport::Serial)) {
         cfg.transport = OtaWorker::Transport::Serial;
@@ -343,10 +300,14 @@ void OtaPanel::startWorker(bool versionOnly)
                                  QStringLiteral("没有可用串口。"));
             return;
         }
-        // 波特率留空 / 填 0 = 自动探测（APP 与 Bootloader 波特率都会自动定位）
         bool baudOk = false;
         const int baud = m_baudCombo->currentText().trimmed().toInt(&baudOk);
-        cfg.appBaud = (baudOk && baud > 0) ? baud : 0;
+        if (!baudOk || baud <= 0) {
+            QMessageBox::warning(this, QStringLiteral("提示"),
+                                 QStringLiteral("请填写有效的串口波特率（如 115200）。"));
+            return;
+        }
+        cfg.appBaud = baud;
     } else {
         if (versionOnly) {
             QMessageBox::warning(this, QStringLiteral("提示"),

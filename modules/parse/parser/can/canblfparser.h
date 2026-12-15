@@ -45,7 +45,7 @@ private:
     static constexpr int BLF_HEADER_SIZE = 144;
     static constexpr int FRAMES_PER_GROUP = 5;
 
-    struct CanFrame { uint8_t data[8]; };
+    struct CanFrame { uint32_t id = 0; uint8_t data[8]; };
 
     // 收集目标 CAN 帧：自动识别 BLF / 文本日志
     QList<CanFrame> collectFrames(const QByteArray &rawData, uint32_t blfRawId,
@@ -59,7 +59,8 @@ private:
 
     // 按首字节包号分组（凑齐 framesPerGroup 帧输出一组）
     static QList<QByteArray> groupCanFrames(const QList<CanFrame> &frames, int framesPerGroup,
-                                            int &validGroupCount);
+                                            int &validGroupCount,
+                                            QList<uint32_t> *groupIds = nullptr);
 
     static QList<CanFrame> scanCanFrames(const QByteArray &decompressed, uint32_t targetRawId);
 

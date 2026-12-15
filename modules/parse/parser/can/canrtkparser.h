@@ -2,7 +2,7 @@
 #define CANRTKPARSER_H
 
 #include "modules/parse/parser/parserbase.h"
-#include "modules/parse/parser/core/canblfparser.h"
+#include "modules/parse/parser/can/canblfparser.h"
 
 // ════════════════════════════════════════════════════════════════
 //  CAN-RTK 解析器 — 从 BLF 文件解析 0x1CEBFF9A CAN 帧
@@ -23,7 +23,7 @@ public:
     QString csvHeader() const override
     {
         return QStringLiteral(
-            "UTC天数,UTC天内秒,"
+            "CAN ID,UTC天数,UTC天内秒,"
             "定位类型,定位类型名,差分龄期,卫星数,"
             "纬度,经度,海拔(m),"
             "前向速度(m/s),速度方向(deg),"
@@ -35,12 +35,13 @@ public:
     {
         const auto &d = f.canRtk;
         return QStringLiteral(
-            "%1,%2,"
-            "%3,%4,%5,%6,"
-            "%7,%8,%9,"
-            "%10,%11,"
-            "%12,%13,%14,"
-            "%15,%16,%17\n")
+            "0x%1,%2,%3,"
+            "%4,%5,%6,%7,"
+            "%8,%9,%10,"
+            "%11,%12,"
+            "%13,%14,%15,"
+            "%16,%17,%18\n")
+            .arg(f.canId, 0, 16)
             .arg(d.utcDays).arg(d.secondsOfDay, 0, 'f', 3)
             .arg(d.fixType).arg(ParserBase::rtkStatusName(d.fixType))
             .arg(d.diffAge).arg(d.numSatellites)

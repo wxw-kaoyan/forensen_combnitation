@@ -1,9 +1,9 @@
 #include "modules/commtool/streamframer.h"
 #include "modules/parse/parser/core/frameparser.h"
-#include "modules/parse/parser/other/epsonparser.h"
-#include "modules/parse/parser/other/ahrsaa5parser.h"
-#include "modules/parse/parser/other/novatelparser.h"
-#include "modules/parse/parser/other/im19parser.h"
+#include "modules/parse/parser/serial/epsonparser.h"
+#include "modules/parse/parser/serial/ahrsaa5parser.h"
+#include "modules/parse/parser/serial/novatelparser.h"
+#include "modules/parse/parser/serial/im19parser.h"
 
 #include <cstring>
 
@@ -90,9 +90,9 @@ QList<ParsedFrame> StreamFramer::feedAa55(const QByteArray &data, bool skipCrc)
         }
 
         // 长度校验：错位撞出的假帧头，长度几乎不可能正好等于结构长度
+        // （0x0167 存在 141/138 两种合法长度，见 acceptsPayloadLen）
         ProtocolID pid = resolveProtocolID(frameId, payloadLen);
-        const int expectLen = expectedPayloadLen(pid);
-        if (expectLen > 0 && payloadLen != expectLen) {
+        if (!acceptsPayloadLen(pid, payloadLen)) {
             m_buffer.remove(0, 1); // 假帧头，逐字节重同步
             continue;
         }

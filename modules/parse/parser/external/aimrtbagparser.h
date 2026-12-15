@@ -52,7 +52,7 @@ class AimrtBagParser : public ParserBase
 {
 public:
     QString buttonLabel() const override { return QStringLiteral("AimRT IMU 录包(MCAP)"); }
-    QString category() const override { return QStringLiteral("AimRT 录包"); }
+    QString category() const override { return QStringLiteral("外部解析"); }
     ProtocolID protocolId() const override { return ProtocolID::Aimrt_ImuBag; }
 
     // 空实现（解析不走帧解析路径，而是通过 runPython 直接导出 CSV）

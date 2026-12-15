@@ -52,6 +52,15 @@ public:
     virtual ParseResult parseToResult(const QByteArray &rawData,
                                       const QString &filePath);
 
+    // 多 ID 混合解析结果组装：按协议 ID 分组输出 CSV 块，丢包汇总只进显示区。
+    // order 指定分组输出顺序；未列出的已有 ID 追加在末尾。
+    static ParseResult groupedParseResult(
+            const QList<ParsedFrame> &frames,
+            ProtocolID resultPid,
+            const QList<ProtocolID> &order,
+            QString (*headerFn)(ProtocolID),
+            QString (*formatFn)(ProtocolID, const ParsedFrame &));
+
     // CRC 开关（默认不校验）
     void setSkipCrc(bool skip) { m_skipCrc = skip; }
     bool skipCrc() const { return m_skipCrc; }

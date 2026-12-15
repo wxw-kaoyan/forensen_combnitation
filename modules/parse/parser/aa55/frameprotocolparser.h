@@ -2,7 +2,7 @@
 #define FRAMEPROTOCOLPARSER_H
 
 #include "modules/parse/parser/parserbase.h"
-#include "modules/parse/parser/single/protocolregistry.h"
+#include "modules/parse/parser/aa55/protocolregistry.h"
 
 #include <QString>
 
@@ -17,7 +17,7 @@ public:
         : m_desc(desc) {}
 
     QString buttonLabel() const override { return m_desc.label; }
-    QString category() const override { return QStringLiteral("标准帧协议"); }
+    QString category() const override { return QStringLiteral("AA55协议"); }
     ProtocolID protocolId() const override { return m_desc.pid; }
 
     QList<ParsedFrame> parse(const QByteArray &rawData) override

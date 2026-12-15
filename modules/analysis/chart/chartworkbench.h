@@ -8,7 +8,7 @@
 #include <QVector>
 #include <QFutureWatcher>
 
-#include "modules/parse/columnextract.h"   // TextFileTable / loadTextFileTable
+#include "modules/analysis/chart/textfiletable.h"   // TextFileTable / loadTextFileTable
 #include "chartwindow.h"                    // ChartWindow::Curve
 
 class QLineEdit;

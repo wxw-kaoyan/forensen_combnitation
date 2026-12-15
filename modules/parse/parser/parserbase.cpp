@@ -1,5 +1,6 @@
 #include "modules/parse/parser/parserbase.h"
 #include <QTextStream>
+#include <QHash>
 #include <algorithm>
 
 // ════════════════════════════════════════════════════════════════
@@ -11,6 +12,10 @@
 //      · 秒类（CAN ASC/TRC 行首时间、CAN-RTK 天内秒）→ ×1000
 //    正常间隔取相邻间隔的中位数（自适应，不写死帧率），
 //    dt > 1.5×间隔 判为丢数，丢帧数 = round(dt/间隔) - 1
+//    统计口径（2026-12 修正）：
+//      ① 只统计帧数最多的那一种协议，不把 IMU/GNSS/KF 混在一个时间池里比；
+//      ② 时间基准跳变（未授时本地计数 → GPS 周内毫秒、设备重启）切段处理，
+//         不计入时长与丢帧，单独报告次数。
 // ════════════════════════════════════════════════════════════════
 static bool frameTimeMs(const ParsedFrame &f, qint64 &ms, bool &usTimer)
 {
@@ -60,24 +65,12 @@ static bool frameTimeMs(const ParsedFrame &f, qint64 &ms, bool &usTimer)
     }
 }
 
-// 生成丢数统计块（block 进显示区，brief 进状态栏）；无可统计时间戳时输出为空
-static void gapSummary(const QList<ParsedFrame> &frames, QString &block, QString &brief)
+// 单个协议 ID 的丢数统计块；无可统计时间戳时输出为空
+static QString gapBlockForPid(ProtocolID pid, const QList<qint64> &raw, bool usTimer)
 {
-    const int n = frames.size();
+    const int n = raw.size();
     if (n < 2)
-        return;
-
-    QList<qint64> raw;
-    raw.reserve(n);
-    bool usTimer = false;
-    for (int i = 0; i < n; ++i) {
-        qint64 t = 0;
-        bool us = false;
-        if (!frameTimeMs(frames[i], t, us))
-            return;                 // 该协议没有可用时间戳
-        usTimer = us;
-        raw.append(t);
-    }
+        return QString();
 
     // 剔除坏段：日志撕裂 / 误同步会产生「跳到 0 或 3e9、随后又恢复正常」的时间戳块，
     // 直接参与统计会把时间跨度、丢帧数放大成天文数字。
@@ -131,80 +124,141 @@ static void gapSummary(const QList<ParsedFrame> &frames, QString &block, QString
 
     const int tn = ts.size();
     if (tn < 2)
-        return;
+        return QString();
 
-    // 回绕修正，保证时间单调（仅在前一帧确实位于周界/计数器末端时才补偿）
-    int backCount = 0;
+    // ② 回绕修正 + 分段。
+    //    · µs 计数器回绕 / GPS 周回绕 → 直接补偿，仍属同一段
+    //    · 其余时间回退、以及小时级正向跳变（未授时本地计数 → GPS 周内毫秒、
+    //      设备重启等）→ 切段。这类跳变不是数据丢失，不能计入跨度与丢帧，
+    //      否则会出现「时间跨度 457811 s、丢帧 9000 万」这种假结论。
+    const qint64 jumpLimit = qint64(3600) * 1000;        // 1 h
+    QList<int> segBegin;
+    segBegin.reserve(4);
+    segBegin.append(0);
+    int backCount = 0;      // 时间回退（非回绕）
+    int baseJumps = 0;      // 时间基准跳变
     for (int i = 1; i < tn; ++i) {
         const qint64 dt = ts[i] - ts[i - 1];
-        if (dt >= 0)
+        if (dt >= 0 && dt < jumpLimit)
             continue;
-        if (usTimer && -dt < 4500000)
-            ts[i] += 4294967;                       // µs 计数器回绕（2^32 µs）
-        else if (ts[i - 1] >= 600000000 && ts[i] < 5000000)
-            ts[i] += 604800000;                     // GPS 周回绕（前帧确在周界附近）
-        else
-            ++backCount;                            // 时间戳回退（非回绕）
+        if (dt < 0) {
+            if (usTimer && -dt < 4500000) {
+                ts[i] += 4294967;                       // µs 计数器回绕（2^32 µs）
+                continue;
+            }
+            if (ts[i - 1] >= 600000000 && ts[i] < 5000000) {
+                ts[i] += 604800000;                     // GPS 周回绕（前帧确在周界附近）
+                continue;
+            }
+            ++backCount;
+        } else {
+            ++baseJumps;
+        }
+        segBegin.append(i);
     }
+    const int segCount = segBegin.size();
 
+    // ③ 段内统计：间隔、丢帧、跨度都只在段内累计
     QList<qint64> dts;
-    dts.reserve(tn - 1);
-    for (int i = 1; i < tn; ++i)
-        dts.append(ts[i] - ts[i - 1]);
+    dts.reserve(tn - segCount + 1);
+    for (int s = 0; s < segCount; ++s) {
+        const int e = (s + 1 < segCount) ? segBegin[s + 1] : tn;
+        for (int i = segBegin[s] + 1; i < e; ++i)
+            dts.append(ts[i] - ts[i - 1]);
+    }
     std::sort(dts.begin(), dts.end());
 
     const qint64 interval = dts.isEmpty() ? 0 : dts[dts.size() / 2];   // 中位间隔
-    qint64 maxGap = 0, totalLost = 0;
-    int abnormal = 0;
-    for (int i = 1; i < tn; ++i) {
-        const qint64 dt = ts[i] - ts[i - 1];
-        if (dt > maxGap) maxGap = dt;
-        if (interval > 0 && dt * 2 > interval * 3) {
-            ++abnormal;
-            totalLost += (dt + interval / 2) / interval - 1;
+    qint64 span = 0, maxGap = 0, totalLost = 0;
+    int abnormal = 0, validFrames = 0;
+    for (int s = 0; s < segCount; ++s) {
+        const int b = segBegin[s];
+        const int e = (s + 1 < segCount) ? segBegin[s + 1] : tn;
+        if (e - b < 2)              // 单帧碎段（撕裂/误同步）不计时长
+            continue;
+        span += ts[e - 1] - ts[b];
+        validFrames += e - b;
+        for (int i = b + 1; i < e; ++i) {
+            const qint64 dt = ts[i] - ts[i - 1];
+            if (dt > maxGap) maxGap = dt;
+            if (interval > 0 && dt * 2 > interval * 3) {
+                ++abnormal;
+                totalLost += (dt + interval / 2) / interval - 1;
+            }
         }
     }
-
-    qint64 span = ts.last() - ts.first();
-    if (span < 0)   // 途中发生过设备重启类回退，退化为「帧数×中位间隔」估计
-        span = qint64(tn - 1) * (interval > 0 ? interval : 1);
-    const double hz = span > 0 ? 1000.0 * (tn - 1) / double(span) : 0.0;
+    const double hz = span > 0
+            ? 1000.0 * qMax(validFrames - 1, 0) / double(span) : 0.0;
 
     const QString verdict = (interval <= 0)
             ? QStringLiteral("时间戳无变化，无法判定")
-            : ((totalLost == 0 && abnormal == 0)
-               ? QStringLiteral("无丢数，数据完整")
-               : QStringLiteral("存在丢数"));
+            : (totalLost > 0
+               ? QStringLiteral("存在丢数")
+               : ((baseJumps > 0 || backCount > 0)
+                  ? QStringLiteral("无丢帧（存在时间基准跳变/回退）")
+                  : QStringLiteral("无丢数，数据完整")));
 
-    brief = QStringLiteral("丢帧:%1 间隔%2ms 平均%3Hz %4")
-                .arg(totalLost).arg(interval)
-                .arg(hz, 0, 'f', 3).arg(verdict);
-
-    block = QStringLiteral(
+    return QStringLiteral(
         "────────────────────────────────────────\n"
         "丢数统计（按 %1 帧内时间戳判定）\n"
         "  总帧数     : %2\n"
-        "  时间跨度   : %3 s\n"
+        "  有效时长   : %3 s\n"
         "  平均帧率   : %4 Hz\n"
         "  正常间隔   : %5 ms（中位数）\n"
         "  最大间隔   : %6 ms\n"
         "  异常间隔   : %7 处\n"
-        "  时间回退   : %8 次\n"
-        "  剔除坏帧   : %9 个\n"
-        "  丢帧总数   : %10\n"
-        "  结论       : %11\n"
+        "  时间基准跳变 : %8 次\n"
+        "  时间回退   : %9 次\n"
+        "  剔除坏帧   : %10 个\n"
+        "  丢帧总数   : %11\n"
+        "  结论       : %12\n"
         "────────────────────────────────────────\n")
-            .arg(ParserBase::protocolNameStatic(frames.first().protocol))
+            .arg(ParserBase::protocolNameStatic(pid))
             .arg(n)
             .arg(span / 1000.0, 0, 'f', 1)
             .arg(hz, 0, 'f', 3)
             .arg(interval)
             .arg(maxGap)
             .arg(abnormal)
+            .arg(baseJumps)
             .arg(backCount)
             .arg(dropped)
             .arg(totalLost)
             .arg(verdict);
+}
+
+// 生成按协议 ID 分组的丢数统计块（只进显示区，不写 CSV、不进状态栏）
+static void gapSummary(const QList<ParsedFrame> &frames, QString &block)
+{
+    if (frames.size() < 2)
+        return;
+
+    QHash<quint16, QList<qint64>> perId;
+    QHash<quint16, bool> usFlag;
+    QList<quint16> order;
+    for (const auto &f : frames) {
+        qint64 ms = 0;
+        bool us = false;
+        if (!frameTimeMs(f, ms, us))
+            continue;                       // 该协议没有可用时间戳
+        const quint16 key = quint16(f.protocol);
+        auto it = perId.find(key);
+        if (it == perId.end()) {
+            order.append(key);
+            perId.insert(key, {});
+            usFlag.insert(key, us);
+        }
+        perId[key].append(ms);
+    }
+
+    for (quint16 key : order) {
+        const QList<qint64> &raw = perId[key];
+        if (raw.size() < 2)
+            continue;
+        const QString b = gapBlockForPid(ProtocolID(key), raw, usFlag.value(key));
+        if (!b.isEmpty())
+            block += b;
+    }
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -279,12 +333,102 @@ ParseResult ParserBase::parseToResult(const QByteArray &rawData,
                           .arg(result.frames.size()).arg(crcErr);
 
     // 解析完成后追加丢数统计：只进显示区，导出文本 fullText 保持纯净
-    QString block, brief;
-    gapSummary(result.frames, block, brief);
+    QString block;
+    gapSummary(result.frames, block);
     if (!block.isEmpty())
         result.displayText += QLatin1Char('\n') + block;
-    if (!brief.isEmpty())
-        result.infoText += QStringLiteral(" | ") + brief;
+
+    return result;
+}
+
+ParseResult ParserBase::groupedParseResult(
+        const QList<ParsedFrame> &frames,
+        ProtocolID resultPid,
+        const QList<ProtocolID> &order,
+        QString (*headerFn)(ProtocolID),
+        QString (*formatFn)(ProtocolID, const ParsedFrame &))
+{
+    constexpr int kMaxDisplayFrames = 200;
+
+    ParseResult result;
+    result.protocolId = resultPid;
+    result.frames = frames;
+    result.hasCsvHeader = false;
+
+    QHash<quint16, int> counts;
+    counts.reserve(16);
+    for (const auto &f : frames)
+        ++counts[quint16(f.protocol)];
+
+    QList<ProtocolID> pids;
+    for (ProtocolID p : order) {
+        if (counts.value(quint16(p)) > 0)
+            pids.append(p);
+    }
+    for (const auto &f : frames) {
+        if (!pids.contains(f.protocol))
+            pids.append(f.protocol);
+    }
+
+    QString fullText;
+    QString displayText;
+    int shownRows = 0;
+    bool truncated = false;
+
+    for (ProtocolID pid : pids) {
+        const int cnt = counts.value(quint16(pid));
+        const QString header = headerFn ? headerFn(pid) : QString();
+        const QString blockHead = QStringLiteral("\n===== %1 (%2 帧) =====\n")
+                                      .arg(protocolNameStatic(pid)).arg(cnt);
+        fullText += blockHead;
+        fullText += header;
+        if (!truncated) {
+            displayText += blockHead;
+            displayText += header;
+        }
+        for (const auto &f : frames) {
+            if (f.protocol != pid)
+                continue;
+            const QString row = formatFn ? formatFn(pid, f) : QString();
+            fullText += row;
+            if (shownRows < kMaxDisplayFrames) {
+                displayText += row;
+                ++shownRows;
+            } else {
+                truncated = true;
+            }
+        }
+    }
+
+    if (fullText.isEmpty())
+        fullText = QStringLiteral("（无匹配帧）\n");
+
+    if (frames.isEmpty()) {
+        displayText = fullText;
+    } else if (truncated) {
+        displayText += QStringLiteral(
+            "……（仅显示前 %1 帧，共 %2 帧；完整数据请用「导出」保存）……\n")
+            .arg(kMaxDisplayFrames).arg(frames.size());
+    } else {
+        displayText = fullText;
+    }
+
+    int crcErr = 0;
+    for (const auto &f : frames) {
+        if (!f.crcOk)
+            ++crcErr;
+    }
+
+    result.fullText = fullText;
+    result.displayText = displayText;
+    result.infoText = QStringLiteral("帧:%1 (CRC错:%2)")
+                          .arg(frames.size()).arg(crcErr);
+
+    // 丢数统计只按协议 ID 汇总到显示区
+    QString gap;
+    gapSummary(frames, gap);
+    if (!gap.isEmpty())
+        result.displayText += QLatin1Char('\n') + gap;
 
     return result;
 }

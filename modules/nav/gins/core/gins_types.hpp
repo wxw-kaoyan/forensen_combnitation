@@ -143,6 +143,13 @@ struct GinsConfig {
     bool useHeading  = true;   // 1 维（双天线）
     bool useLidar    = false;  // 3 维（预留）
 
+    // ── 单天线航向（无双天线时用 GNSS 速度方向估计）──
+    // 运动时 course = atan2(ve, vn) 即为航向观测量；静止时 course 无定义，自动不更新。
+    bool   useCourseHeading     = true;      // 是否启用单天线 course 航向
+    double courseHeadingMinSpeed = 0.5;      // 低于此速度不做 course 航向 [m/s]
+    double courseHeadingSideSlip = 5.0 * D2R;// 侧滑/手持摆动附加噪声 1σ [rad]
+    double instYaw = 0.0;                    // 安装角：航向 = course + instYaw [rad]
+
     // ── 运动约束开关 ──
     bool useZupt = true;       // 3 维，零速
     bool useZaru = true;       // 3 维，零角速率
@@ -178,6 +185,7 @@ struct GinsConfig {
     int    maxRejectRun     = 3;
     double posCovInflationStd = 20.0;       // 位置加 20 m 方差 [m]
     double velCovInflationStd = 1.0;        // 速度加 1 m/s 方差 [m/s]
+    double headingCovInflationStd = 30.0 * D2R;  // 航向加 30° 方差 [rad]
 
     // ── 时间对齐容差 ──
     double timeAlignErr = 1e-3;             // [s]
@@ -203,6 +211,7 @@ struct GinsDebug {
     // 航向
     double headingInnov    = 0.0;                // [rad]
     bool   headingApplied  = false;
+    bool   headingFromCourse = false;            // true=单天线速度方向，false=双天线
 
     // 约束
     bool zuptApplied = false;

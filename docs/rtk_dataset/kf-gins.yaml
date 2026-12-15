@@ -3,14 +3,16 @@
 # Windows下使用KF-GINS时，文件路径中不能有中文
 # When you run KF-GINS under Windows, there should be NO Chinese in the file path.
 
-# IMU和GNSS数据文件路径
+# IMU和GNSS数据文件路径（相对程序运行目录）
 # imudata and gnssdata filepath
-imupath: "./dataset/Leador-A15.txt"
-gnsspath: "./dataset/GNSS-RTK.txt"
+# IMU 文件 7 列：时间(s) Δθx Δθy Δθz(rad，单周期角增量) ΔVx ΔVy ΔVz(m/s，单周期速度增量)
+# GNSS 文件 7 列：时间(s) 纬度(deg) 经度(deg) 高程(m) σn(m) σe(m) σu(m)
+imupath: "./Leador-A15.txt"
+gnsspath: "./GNSS-RTK.txt"
 
 # 输出文件夹路径
 # output folder path
-outputpath: "./dataset"
+outputpath: "."
 
 # IMU文件列数 (只会用前7列IMU数据)
 # IMU data columns, only use the first seven columns
@@ -22,6 +24,7 @@ imudatarate: 200
 # 处理时间段，结束时间设置为-1时则处理至IMU文件结束
 # processing interval[s]
 # process until the imufile end if set endtime to -1
+# 数据 456250 起，456361.8 开始运动；456300 起算留 62 s 静止段做初始对准
 starttime: 456300
 endtime: -1
 
@@ -50,7 +53,8 @@ initaccscale: [ 0, 0, 0 ]   # [ppm]
 # initial state std
 # 初始位置标准差, 导航坐标系下 北向, 东向和垂向
 # initial position std, north, east and down in n-frame. [m, m, m]
-initposstd: [ 0.005, 0.004, 0.008 ]
+# 与 GNSS 文件给出的 σ 一致（RTK 固定解 1~2 cm）
+initposstd: [ 0.01, 0.01, 0.02 ]
 
 # 初始速度标准差, 导航坐标系下北向、东向和垂向速度
 # initial velocity std, north, east and down speed in n-frame. [m/s, m/s, m/s]
@@ -58,7 +62,8 @@ initvelstd: [ 0.003, 0.004, 0.004 ]
 
 # 初始姿态标准差, 横滚、俯仰、航向角标准差
 # initial attitude std, roll, pitch and yaw std. [deg, deg, deg]
-initattstd: [ 0.003, 0.003, 0.023 ]
+# MEMS 水平对准约 0.3°，双天线航向实测标准差约 0.2°，取 0.5°
+initattstd: [ 0.3, 0.3, 0.5 ]
 
 # 初始IMU零偏和比例因子标准差, IMU的三个轴
 # initial IMU bias and scale error std, thrss axes of the imu
@@ -71,15 +76,17 @@ initattstd: [ 0.003, 0.003, 0.023 ]
 
 # IMU噪声建模参数, IMU的三个轴
 # IMU noise parameters
+# 按工业级 MEMS 取值（原 Leador-A15 战术级参数已不适用）
 imunoise:
-  arw: [0.003, 0.003, 0.003]          # [deg/sqrt(hr)]
-  vrw: [0.03, 0.03, 0.03]          # [m/s/sqrt(hr)]
-  gbstd: [0.027, 0.027, 0.027]        # [deg/hr]
-  abstd: [15.0, 15.0, 15.0]     # [mGal]
-  gsstd: [300.0, 300.0, 300.0]  # [ppm]
-  asstd: [300.0, 300.0, 300.0]  # [ppm]
-  corrtime: 4.0                    # [hr]
+  arw: [0.15, 0.15, 0.15]            # [deg/sqrt(hr)]  MEMS 典型 0.1~0.3
+  vrw: [0.08, 0.08, 0.08]            # [m/s/sqrt(hr)]
+  gbstd: [3.0, 3.0, 3.0]             # [deg/hr]       零偏稳定性 MEMS 1~10
+  abstd: [300.0, 300.0, 300.0]       # [mGal]         = 3 mg
+  gsstd: [3000.0, 3000.0, 3000.0]    # [ppm]          = 0.3%
+  asstd: [3000.0, 3000.0, 3000.0]    # [ppm]          = 0.3%
+  corrtime: 1.0                      # [hr]           零偏相关时间
 
 # 天线杆臂, IMU坐标系前右下方向
 # antenna lever, forward, right and down in the imu frame. [m]
-antlever:  [ 0.136, -0.301, -0.184 ]
+# 主天线杆臂 GNSS_LEVER_ARM = -0.120, 0.000, -0.030（0x0160 GPS_POS_X/Y/Z 实测一致）
+antlever:  [ -0.120, 0.000, -0.030 ]

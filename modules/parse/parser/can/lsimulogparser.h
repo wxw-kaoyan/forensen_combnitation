@@ -2,7 +2,7 @@
 #define LSIMULOGPARSER_H
 
 #include "modules/parse/parser/parserbase.h"
-#include "modules/parse/parser/core/canblfparser.h"
+#include "modules/parse/parser/can/canblfparser.h"
 
 // ════════════════════════════════════════════════════════════════
 //  IMULOG_联适 — 从 BLF 解析 CAN 0x1FFFFF9A (排查数据帧, 6 包, 1Hz)
@@ -25,7 +25,7 @@ public:
     QString csvHeader() const override
     {
         return QStringLiteral(
-            "初始化状态,滤波器筛选值,初始化航向角(deg),设备状态,"
+            "CAN ID,初始化状态,滤波器筛选值,初始化航向角(deg),设备状态,"
             "betpos超时间隔数,psrvel超时间隔数,"
             "ZUPT计数,动静态标记,直行计数,航向安装偏差(deg),betpos数量,"
             "陀螺Z零偏(deg/h),延迟(ms),psrvel数量,"
@@ -36,7 +36,8 @@ public:
     QString formatFrame(const ParsedFrame &f) const override
     {
         const auto &d = f.lsImuLog;
-        return QStringLiteral("%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,%16,%17,%18,%19,%20,%21\n")
+        return QStringLiteral("%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,%16,%17,%18,%19,%20,%21,%22\n")
+            .arg(f.canId, 0, 16)
             .arg(d.initStatus).arg(d.filterSelect)
             .arg(d.initHeading, 0, 'f', 2)
             .arg(d.deviceStatus).arg(d.betposGapCnt).arg(d.psrvelGapCnt)

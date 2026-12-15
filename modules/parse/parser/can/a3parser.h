@@ -77,6 +77,7 @@ public:
                 f.protocol = ProtocolID::A3_Imu;
                 f.frameId = 0x272;
                 f.payloadLength = 64;
+                f.canId = 0x272;
                 f.crcOk = true;
                 f.offsetInFile = out.size();
                 f.a3Imu = decodeA3(data);
@@ -90,7 +91,7 @@ public:
     QString csvHeader() const override
     {
         return QStringLiteral(
-            "Cycle,GPS周,GPS周内毫秒(ms),"
+            "CAN ID,Cycle,GPS周,GPS周内毫秒(ms),"
             "陀螺X(deg/s),陀螺Y(deg/s),陀螺Z(deg/s),"
             "加表X(m/s²),加表Y(m/s²),加表Z(m/s²),"
             "温度(C),Q0,Q1,Q2,Q3,RunStatus,"
@@ -104,8 +105,9 @@ public:
     {
         const auto &d = f.a3Imu;
         return QStringLiteral(
-            "%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,"
-            "%16,%17,%18,%19,%20,%21,%22,%23,%24,%25,%26\n")
+            "0x%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,%16,"
+            "%17,%18,%19,%20,%21,%22,%23,%24,%25,%26,%27\n")
+            .arg(f.canId, 0, 16)
             .arg(d.cycle).arg(d.gpsWeek).arg(d.gpsWeekMs)
             .arg(d.gyro[0], 0, 'f', 5).arg(d.gyro[1], 0, 'f', 5).arg(d.gyro[2], 0, 'f', 5)
             .arg(d.accel[0], 0, 'f', 5).arg(d.accel[1], 0, 'f', 5).arg(d.accel[2], 0, 'f', 5)

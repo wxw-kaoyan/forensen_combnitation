@@ -337,7 +337,7 @@ class Im19MemsParser : public ParserBase
 {
 public:
     QString buttonLabel() const override { return QStringLiteral("IM19-MEMS原始(m)"); }
-    QString category() const override { return QStringLiteral("IM19 惯性模组"); }
+    QString category() const override { return QStringLiteral("串口协议"); }
     ProtocolID protocolId() const override { return ProtocolID::Im19_Mems; }
 
     QList<ParsedFrame> parse(const QByteArray &rawData) override
@@ -378,7 +378,7 @@ class Im19GnssParser : public ParserBase
 {
 public:
     QString buttonLabel() const override { return QStringLiteral("IM19-GNSS原始(g)"); }
-    QString category() const override { return QStringLiteral("IM19 惯性模组"); }
+    QString category() const override { return QStringLiteral("串口协议"); }
     ProtocolID protocolId() const override { return ProtocolID::Im19_Gnss; }
 
     QList<ParsedFrame> parse(const QByteArray &rawData) override
@@ -434,7 +434,7 @@ class Im19NaviParser : public ParserBase
 {
 public:
     QString buttonLabel() const override { return QStringLiteral("IM19-NAVI定位(n)"); }
-    QString category() const override { return QStringLiteral("IM19 惯性模组"); }
+    QString category() const override { return QStringLiteral("串口协议"); }
     ProtocolID protocolId() const override { return ProtocolID::Im19_Navi; }
 
     QList<ParsedFrame> parse(const QByteArray &rawData) override
@@ -487,7 +487,7 @@ class Im19NascParser : public ParserBase
 {
 public:
     QString buttonLabel() const override { return QStringLiteral("IM19-NAVI字符($GPFMI)"); }
-    QString category() const override { return QStringLiteral("IM19 惯性模组"); }
+    QString category() const override { return QStringLiteral("串口协议"); }
     ProtocolID protocolId() const override { return ProtocolID::Im19_Nasc; }
 
     QList<ParsedFrame> parse(const QByteArray &rawData) override

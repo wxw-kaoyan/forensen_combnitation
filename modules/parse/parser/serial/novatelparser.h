@@ -135,7 +135,7 @@ class NovatelBestPosParser : public ParserBase
 {
 public:
     QString buttonLabel() const override { return QStringLiteral("BESTPOS_诺瓦泰"); }
-    QString category() const override { return QStringLiteral("诺瓦泰"); }
+    QString category() const override { return QStringLiteral("串口协议"); }
     ProtocolID protocolId() const override { return ProtocolID::Novatel_BestPos; }
 
     QList<ParsedFrame> parse(const QByteArray &rawData) override
@@ -188,7 +188,7 @@ class NovatelPsrVelParser : public ParserBase
 {
 public:
     QString buttonLabel() const override { return QStringLiteral("PSRVEL_诺瓦泰"); }
-    QString category() const override { return QStringLiteral("诺瓦泰"); }
+    QString category() const override { return QStringLiteral("串口协议"); }
     ProtocolID protocolId() const override { return ProtocolID::Novatel_PsrVel; }
 
     QList<ParsedFrame> parse(const QByteArray &rawData) override

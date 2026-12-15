@@ -1,4 +1,4 @@
-#include "modules/parse/parser/single/protocolregistry.h"
+#include "modules/parse/parser/aa55/protocolregistry.h"
 #include "modules/parse/parser/parserbase.h"
 #include "modules/parse/parser/core/frameparser.h"
 #include <QStringList>
@@ -105,16 +105,8 @@ static QList<FieldDescriptor> fusionResultFields()
     };
 }
 
-// ── NAV_APPEND：帧间隔与丢数判定（有状态，依赖上一帧 GPS 绝对时间） ──
+// ── NAV_APPEND：状态字/导航状态可读化 ──
 namespace {
-
-// 以 GPS 周计数 + 周内秒为绝对时间基准，自适应估计正常帧间隔
-struct NavGapState {
-    qint64 lastMs    = -1;   // 上一帧绝对时间 = 周*604800000 + 周内ms
-    qint64 interval  = 0;    // 正常帧间隔(ms)
-    qint64 totalLost = 0;    // 累计丢帧数
-};
-NavGapState g_navGap;
 
 const char *naviStatusText(uint8_t s)
 {
@@ -150,38 +142,7 @@ QString naviStatusFull(uint8_t s)
             .arg(QString::fromUtf8(naviStatusText(s)));
 }
 
-// 返回"帧间隔 + 丢数"描述，并更新累计统计
-QString navGapUpdate(const NavAppendData &d)
-{
-    const qint64 t = qint64(d.gpsWeek) * 604800000LL + qint64(d.gpsWeekMs);
-    QString txt = QStringLiteral("首帧");
-    if (g_navGap.lastMs >= 0) {
-        qint64 dt = t - g_navGap.lastMs;
-        if (dt < 0 && -dt > 300000000LL)   // 跨周回绕
-            dt += 604800000LL;
-        if (g_navGap.interval <= 0)
-            g_navGap.interval = dt;
-        else if (dt > 0 && dt * 2 <= g_navGap.interval * 3)
-            g_navGap.interval = dt;        // 跟随正常间隔
-        int lost = 0;
-        if (g_navGap.interval > 0 && dt * 2 > g_navGap.interval * 3)
-            lost = int((dt + g_navGap.interval / 2) / g_navGap.interval) - 1;
-        if (lost < 0) lost = 0;
-        g_navGap.totalLost += lost;
-        txt = lost > 0
-                  ? QStringLiteral("%1ms 丢%2帧 累计%3").arg(dt).arg(lost).arg(g_navGap.totalLost)
-                  : QStringLiteral("%1ms 无丢数").arg(dt);
-    }
-    g_navGap.lastMs = t;
-    return txt;
-}
-
 } // namespace
-
-void resetNavGapStats()
-{
-    g_navGap = NavGapState{};
-}
 
 static QList<FieldDescriptor> navAppendFields()
 {
@@ -224,8 +185,6 @@ static QList<FieldDescriptor> navAppendFields()
         {"双天线航向(deg)",  [](const ParsedFrame &f) { return QString::number(f.navAppend.dualHeading, 'f', 3); }},
         {"状态位",           [](const ParsedFrame &f) { return statusBitsText(f.navAppend.statusBits); }},
         {"导航状态",         [](const ParsedFrame &f) { return naviStatusFull(f.navAppend.naviStatus); }},
-        // 帧间隔 + 丢帧判定（其余信息在各自独立字段里，此处不重复拼接）
-        {"帧间隔", [](const ParsedFrame &f) { return navGapUpdate(f.navAppend); }},
     };
 }
 

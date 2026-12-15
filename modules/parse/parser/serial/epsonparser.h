@@ -135,7 +135,7 @@ class EpsonParser : public ParserBase
 {
 public:
     QString buttonLabel() const override { return QStringLiteral("爱普生IMU"); }
-    QString category() const override { return QStringLiteral("爱普生"); }
+    QString category() const override { return QStringLiteral("串口协议"); }
     ProtocolID protocolId() const override { return ProtocolID::Epson_Imu; }
 
     QList<ParsedFrame> parse(const QByteArray &rawData) override

@@ -128,8 +128,8 @@ QList<ParsedFrame> FrameParser::parseAll(const QByteArray &data, bool skipCrc) c
         ProtocolID pid = resolveProtocolID(frameId, payloadLen);
 
         // 长度校验：丢字节/错位后撞出的假帧头，长度几乎不可能正好等于结构长度
-        const int expectLen = expectedPayloadLen(pid);
-        if (expectLen > 0 && payloadLen != expectLen) {
+        // （0x0167 存在 141/138 两种合法长度，见 acceptsPayloadLen）
+        if (!acceptsPayloadLen(pid, payloadLen)) {
             pos = frameStart + 1;   // 不是有效帧，逐字节重新找帧头
             continue;
         }
@@ -183,8 +183,9 @@ ParsedFrame FrameParser::parsePayload(ProtocolID pid,
     std::memset(&f, 0, sizeof(f));  // 清零 union
 
     // 长度不足直接拒绝：固定结构解析是越界读，会把后续帧的字节当成字段值
-    const int expectLen = expectedPayloadLen(pid);
-    if (expectLen > 0 && payloadLen < expectLen)
+    // 多长度协议（0x0167）按较短长度判断，具体布局由各自 parseXxx 分流
+    const int needLen = minPayloadLen(pid);
+    if (needLen > 0 && payloadLen < needLen)
         return f;
 
     switch (pid) {
@@ -193,7 +194,7 @@ ParsedFrame FrameParser::parsePayload(ProtocolID pid,
         case ProtocolID::Quaternion:    parseQuaternion(payload, f.quat);           break;
         case ProtocolID::AG_Data:       parseAGData(payload, f.agData);             break;
         case ProtocolID::FusionResult:  parseFusionResult(payload, f.fusion);       break;
-        case ProtocolID::Nav_Append:    parseNavAppend(payload, f.navAppend);       break;
+        case ProtocolID::Nav_Append:    parseNavAppend(payload, payloadLen, f.navAppend); break;
         case ProtocolID::TiltMeasure:   parseTiltMeasure(payload, f.tilt);          break;
         case ProtocolID::Laser:         parseLaser(payload, f.laser);               break;
         case ProtocolID::NanfangLaser:  parseNanfangLaser(payload, f.nanfangLaser); break;
@@ -313,8 +314,12 @@ void FrameParser::parseFusionResult(const uint8_t *p, FusionResult &out)
     out.reserved2     = readU32LE(p + 90);
 }
 
-void FrameParser::parseNavAppend(const uint8_t *p, NavAppendData &out)
+void FrameParser::parseNavAppend(const uint8_t *p, int payloadLen, NavAppendData &out)
 {
+    // 新固件 payload 141B：HDOP 为 f32；
+    // 旧固件 payload 138B：HDOP 为 u8，其后字段整体前移 3 字节。
+    const int k = (payloadLen >= 141) ? 0 : -3;
+
     out.gpsWeek        = readU16LE(p + 0);
     out.gpsWeekMs      = readU32LE(p + 2);
     out.lat            = readDoubleLE(p + 6);
@@ -345,17 +350,22 @@ void FrameParser::parseNavAppend(const uint8_t *p, NavAppendData &out)
     out.gnssPosType    = p[114];
     out.gnssTrackAngle = readFloatLE(p + 115);
     out.numSVsMain     = p[119];
-    out.hdop           = readFloatLE(p + 120);   // 新固件：HDOP 由 u8 改为 f32，其后整体 +3
-    out.diffAge        = p[124];
-    out.dualWeekMs     = readU32LE(p + 125);
-    out.dualPosType    = p[129];
-    out.numSVsSlave    = p[130];
-    out.dualHeading    = readFloatLE(p + 131);
-    out.statusBits     = readU16LE(p + 135);
-    out.naviStatus     = p[137];
-    out.reserved[0]    = p[138];
-    out.reserved[1]    = p[139];
-    out.reserved[2]    = p[140];
+
+    if (k == 0)
+        out.hdop = readFloatLE(p + 120);   // 新固件 f32
+    else
+        out.hdop = static_cast<float>(p[120]);   // 旧固件 u8
+
+    out.diffAge        = p[124 + k];
+    out.dualWeekMs     = readU32LE(p + 125 + k);
+    out.dualPosType    = p[129 + k];
+    out.numSVsSlave    = p[130 + k];
+    out.dualHeading    = readFloatLE(p + 131 + k);
+    out.statusBits     = readU16LE(p + 135 + k);
+    out.naviStatus     = p[137 + k];
+    out.reserved[0]    = p[138 + k];
+    out.reserved[1]    = p[139 + k];
+    out.reserved[2]    = p[140 + k];
 }
 
 void FrameParser::parseTiltMeasure(const uint8_t *p, TiltMeasure &out)

@@ -1,4 +1,4 @@
-#include "modules/parse/parser/core/canblfparser.h"
+#include "modules/parse/parser/can/canblfparser.h"
 #include "modules/parse/parser/core/byteorder.h"
 #include <QByteArrayView>
 #include <cstring>
@@ -59,8 +59,10 @@ QList<CanBlfParser::CanFrame> CanBlfParser::scanCanFrames(const QByteArray &deco
         int payloadLen = static_cast<int>(objSize) - hdrSize;
         if (payloadLen >= 16) {
             uint32_t canId = readU32LE(data + payloadOff + 4);
-            if (canId == targetRawId) {
+            // 末字节为设备地址，只比较高 24 位；BLF 自带扩展帧标志位需剥离
+            if ((canId & 0xFFFFFF00u) == (targetRawId & 0xFFFFFF00u)) {
                 CanFrame frame;
+                frame.id = canId & 0x1FFFFFFFu;
                 std::memcpy(frame.data, data + payloadOff + 8, 8);
                 result.append(frame);
             }
@@ -114,7 +116,6 @@ QList<CanBlfParser::CanFrame> CanBlfParser::collectTextLogFrames(const QByteArra
                                                                  uint32_t plainId)
 {
     QList<CanFrame> result;
-    const QByteArray idHex = QByteArray::number(static_cast<qulonglong>(plainId), 16); // 小写十六进制
     const char *base = rawData.constData();
     const int n = rawData.size();
     int pos = 0;
@@ -123,25 +124,31 @@ QList<CanBlfParser::CanFrame> CanBlfParser::collectTextLogFrames(const QByteArra
         int nl = rawData.indexOf('\n', pos);
         const int end = (nl < 0) ? n : nl;
 
-        // 行内查找目标 ID —— 用 QByteArrayView 避免逐行分配内存
-        const QByteArrayView lineView(base + pos, end - pos);
-        if (lineView.indexOf(idHex) >= 0) {
-            QByteArray line(base + pos, end - pos);
-            if (line.endsWith('\r')) line.chop(1);
-            const QList<QByteArray> parts = line.split(',');
-            if (parts.size() >= 4) {
-                QByteArray hexAll;
-                for (int i = 3; i < parts.size(); ++i) { hexAll += parts[i]; hexAll += ' '; }
-                const QList<QByteArray> toks = hexAll.simplified().split(' ');
-                if (toks.size() >= 8) {
-                    CanFrame f;
-                    bool ok = true;
-                    for (int i = 0; i < 8; ++i) {
-                        const int v = toks[i].toInt(&ok, 16);
-                        if (!ok) { ok = false; break; }
-                        f.data[i] = static_cast<uint8_t>(v);
+        QByteArray line(base + pos, end - pos);
+        if (line.endsWith('\r')) line.chop(1);
+        const QList<QByteArray> parts = line.split(',');
+        if (parts.size() >= 4) {
+            const QByteArray idTok = parts.at(2).trimmed();
+            if (idTok.startsWith("0x") || idTok.startsWith("0X")) {
+                bool okId = false;
+                const uint32_t id = idTok.mid(2).toUInt(&okId, 16);
+                if (okId && (id & 0xFFFFFF00u) == (plainId & 0xFFFFFF00u)) {
+                    QByteArray hexAll;
+                    for (int i = 3; i < parts.size(); ++i) { hexAll += parts[i]; hexAll += ' '; }
+                    const QList<QByteArray> toks = hexAll.simplified().split(' ');
+                    if (toks.size() >= 8) {
+                        CanFrame f;
+                        bool ok = true;
+                        for (int i = 0; i < 8; ++i) {
+                            const int v = toks[i].toInt(&ok, 16);
+                            if (!ok) { ok = false; break; }
+                            f.data[i] = static_cast<uint8_t>(v);
+                        }
+                        if (ok) {
+                            f.id = id & 0x1FFFFFFFu;
+                            result.append(f);
+                        }
                     }
-                    if (ok) result.append(f);
                 }
             }
         }
@@ -169,21 +176,25 @@ QList<CanBlfParser::CanFrame> CanBlfParser::collectFrames(const QByteArray &rawD
 // framesPerGroup 最多支持 8 帧（每帧 8 字节 → 最长 64 字节）
 
 QList<QByteArray> CanBlfParser::groupCanFrames(const QList<CanFrame> &frames, int framesPerGroup,
-                                               int &validGroupCount)
+                                               int &validGroupCount,
+                                               QList<uint32_t> *groupIds)
 {
     QList<QByteArray> groups;
     validGroupCount = 0;
+    if (groupIds) groupIds->clear();
     if (framesPerGroup < 1 || framesPerGroup > 8) return groups;
 
     CanFrame currentGroup[8];
     bool hasFrame[8] = {false};
     int collectedCount = 0;
+    uint32_t groupId = 0;
 
     for (const auto &frame : frames) {
         int idx = frame.data[0];
         if (idx < 1 || idx > framesPerGroup) continue;
         int slot = idx - 1;
         if (!hasFrame[slot]) ++collectedCount;
+        if (slot == 0) groupId = frame.id;
         std::memcpy(currentGroup[slot].data, frame.data, 8);
         hasFrame[slot] = true;
         if (collectedCount == framesPerGroup) {
@@ -191,6 +202,7 @@ QList<QByteArray> CanBlfParser::groupCanFrames(const QList<CanFrame> &frames, in
             for (int i = 0; i < framesPerGroup; ++i)
                 std::memcpy(merged.data() + i * 8, currentGroup[i].data, 8);
             groups.append(merged); ++validGroupCount;
+            if (groupIds) groupIds->append(groupId);
             std::memset(hasFrame, 0, sizeof(hasFrame));
             collectedCount = 0;
         }
@@ -264,12 +276,14 @@ QList<ParsedFrame> CanBlfParser::parseBlfFile(const QByteArray &rawData,
 
     // 第二步：把所有帧汇合后一次性分组（避免跨容器边界丢帧）
     totalCanFrames = allCanFrames.size();
-    QList<QByteArray> groups = groupCanFrames(allCanFrames, FRAMES_PER_GROUP, validGroups);
+    QList<uint32_t> groupIds;
+    QList<QByteArray> groups = groupCanFrames(allCanFrames, FRAMES_PER_GROUP, validGroups, &groupIds);
     for (int i = 0; i < groups.size(); ++i) {
         ParsedFrame f;
         std::memset(&f, 0, sizeof(f));
         f.protocol = ProtocolID::Can_RTK;
         f.frameId = 0xCD01; f.payloadLength = 40;
+        f.canId = groupIds.value(i);
         f.crcOk = true; f.offsetInFile = result.size();
         f.canRtk = decodeRtkData(
             reinterpret_cast<const uint8_t *>(groups[i].constData()));
@@ -394,12 +408,14 @@ QList<ParsedFrame> CanBlfParser::parseLsNav(const QByteArray &rawData,
     CanFrame gpsBuf[8];  bool gpsHas[8] = {false};                int gpsN = 0;
     CanFrame parBuf[3];  bool parHas[3] = {false, false, false};  int parN = 0;
 
-    auto emitFrame = [&result](ProtocolID pid, uint16_t frameId, uint16_t payLen) {
+    auto emitFrame = [&result](ProtocolID pid, uint16_t frameId, uint16_t payLen,
+                               uint32_t canId) {
         ParsedFrame f;
         std::memset(&f, 0, sizeof(f));
         f.protocol = pid;
         f.frameId = frameId;
         f.payloadLength = payLen;
+        f.canId = canId;
         f.crcOk = true;
         f.offsetInFile = result.size();
         return f;
@@ -412,7 +428,7 @@ QList<ParsedFrame> CanBlfParser::parseLsNav(const QByteArray &rawData,
             if (!imuHas[s]) { imuHas[s] = true; ++imuN; }
             imuBuf[s] = fr;
             if (imuN == 3) {
-                ParsedFrame f = emitFrame(ProtocolID::LsNav_Imu, 0xCD03, 24);
+                ParsedFrame f = emitFrame(ProtocolID::LsNav_Imu, 0xCD03, 24, imuBuf[0].id);
                 f.lsNavImu = decodeLsNavImu(imuBuf);
                 result.append(f);
                 std::memset(imuHas, 0, sizeof(imuHas)); imuN = 0;
@@ -423,7 +439,7 @@ QList<ParsedFrame> CanBlfParser::parseLsNav(const QByteArray &rawData,
             if (!gpsHas[s]) { gpsHas[s] = true; ++gpsN; }
             gpsBuf[s] = fr;
             if (gpsN == 8) {
-                ParsedFrame f = emitFrame(ProtocolID::LsNav_Gps, 0xCD02, 64);
+                ParsedFrame f = emitFrame(ProtocolID::LsNav_Gps, 0xCD02, 64, gpsBuf[0].id);
                 f.lsNavGps = decodeLsNavGps(gpsBuf);
                 result.append(f);
                 std::memset(gpsHas, 0, sizeof(gpsHas)); gpsN = 0;
@@ -434,7 +450,7 @@ QList<ParsedFrame> CanBlfParser::parseLsNav(const QByteArray &rawData,
             if (!parHas[s]) { parHas[s] = true; ++parN; }
             parBuf[s] = fr;
             if (parN == 3) {
-                ParsedFrame f = emitFrame(ProtocolID::LsNav_Param, 0xCD04, 24);
+                ParsedFrame f = emitFrame(ProtocolID::LsNav_Param, 0xCD04, 24, parBuf[0].id);
                 f.lsNavParam = decodeLsNavParam(parBuf);
                 result.append(f);
                 std::memset(parHas, 0, sizeof(parHas)); parN = 0;
@@ -502,14 +518,16 @@ QList<ParsedFrame> CanBlfParser::parseLsImuLog(const QByteArray &rawData,
     const QList<CanFrame> frames = collectFrames(rawData, LS_IMULOG_CAN_ID_RAW, LS_IMULOG_CAN_ID);
     totalCanFrames = frames.size();
 
-    const QList<QByteArray> groups = groupCanFrames(frames, 6, validGroups);
-    for (const auto &g : groups) {
+    QList<uint32_t> groupIds;
+    const QList<QByteArray> groups = groupCanFrames(frames, 6, validGroups, &groupIds);
+    for (int i = 0; i < groups.size(); ++i) {
         ParsedFrame f;
         std::memset(&f, 0, sizeof(f));
         f.protocol = ProtocolID::LsImuLog;
         f.frameId = 0xCD05; f.payloadLength = 48;
+        f.canId = groupIds.value(i);
         f.crcOk = true; f.offsetInFile = result.size();
-        f.lsImuLog = decodeLsImuLog(reinterpret_cast<const uint8_t *>(g.constData()));
+        f.lsImuLog = decodeLsImuLog(reinterpret_cast<const uint8_t *>(groups[i].constData()));
         result.append(f);
     }
     return result;

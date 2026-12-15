@@ -134,38 +134,38 @@ qt_add_executable(TASoftware
     modules/parse/parser/parserbase.cpp
     modules/parse/parser/parserbase.h
     modules/parse/parser/parserfactory.h
-    modules/parse/parser/single/frameprotocolparser.h
-    modules/parse/parser/single/protocolregistry.cpp
-    modules/parse/parser/single/protocolregistry.h
-    modules/parse/parser/debugstream/debugframeparser.cpp
-    modules/parse/parser/debugstream/debugframeparser.h
-    modules/parse/parser/debugstream/eb614debugparser.cpp
-    modules/parse/parser/debugstream/eb614debugparser.h
-    modules/parse/parser/debugstream/multiidframeparser.h
+    modules/parse/parser/aa55/frameprotocolparser.h
+    modules/parse/parser/aa55/protocolregistry.cpp
+    modules/parse/parser/aa55/protocolregistry.h
+    modules/parse/parser/aa55/debugparser.cpp
+    modules/parse/parser/aa55/debugparser.h
     modules/parse/parser/external/kaixinframeparser.cpp
     modules/parse/parser/external/kaixinframeparser.h
     modules/parse/parser/external/aimrtbagparser.cpp
     modules/parse/parser/external/aimrtbagparser.h
+    modules/parse/parser/can/canparser.cpp
+    modules/parse/parser/can/canparser.h
+    modules/parse/parser/can/canblfparser.cpp
+    modules/parse/parser/can/canblfparser.h
     modules/parse/parser/can/canrtkparser.h
     modules/parse/parser/can/lsnavparser.h
     modules/parse/parser/can/lsimulogparser.h
     modules/parse/parser/can/a3parser.h
     modules/parse/parser/can/txcanparser.h
-    modules/parse/parser/other/rtcmframeparser.cpp
-    modules/parse/parser/other/rtcmframeparser.h
-    modules/parse/parser/other/novatelparser.h
-    modules/parse/parser/other/epsonparser.h
-    modules/parse/parser/other/ahrsaa5parser.h
+    modules/parse/parser/rtcm/rtcmframeparser.cpp
+    modules/parse/parser/rtcm/rtcmframeparser.h
+    modules/parse/parser/serial/novatelparser.h
+    modules/parse/parser/serial/epsonparser.h
+    modules/parse/parser/serial/ahrsaa5parser.h
+    modules/parse/parser/serial/im19parser.h
     modules/parse/parser/core/frameparser.cpp
     modules/parse/parser/core/frameparser.h
     modules/parse/parser/core/byteorder.h
     modules/parse/parser/core/protocoldefs.h
-    modules/parse/parser/core/canblfparser.cpp
-    modules/parse/parser/core/canblfparser.h
-    modules/parse/parser/core/rtcmparser.cpp
-    modules/parse/parser/core/rtcmparser.h
-    modules/parse/parser/core/rtcm_deep_decoder.cpp
-    modules/parse/parser/core/rtcm_deep_decoder.h
+    modules/parse/parser/rtcm/rtcmparser.cpp
+    modules/parse/parser/rtcm/rtcmparser.h
+    modules/parse/parser/rtcm/rtcmmessagedecoder.cpp
+    modules/parse/parser/rtcm/rtcmmessagedecoder.h
     common/rtklib/rtkcmn.c
     common/rtklib/rtcm.c
     common/rtklib/rtcm3.c
@@ -175,10 +175,6 @@ qt_add_executable(TASoftware
     modules/parse/parsepanel.cpp
     modules/parse/parsepanel.h
     modules/parse/parsepanel.ui
-    modules/parse/columnextract.cpp
-    modules/parse/columnextract.h
-    modules/parse/downsampledialog.cpp
-    modules/parse/downsampledialog.h
     modules/analysis/compare/analysispanel.cpp
     modules/analysis/compare/analysispanel.h
     modules/analysis/compare/comparechartwindow.cpp
@@ -195,6 +191,8 @@ qt_add_executable(TASoftware
     modules/analysis/chart/chartwindow.h
     modules/analysis/chart/chartworkbench.cpp
     modules/analysis/chart/chartworkbench.h
+    modules/analysis/chart/textfiletable.cpp
+    modules/analysis/chart/textfiletable.h
     modules/ota/core/otaprotocol.cpp
     modules/ota/core/otaprotocol.h
     modules/ota/core/otaworker.cpp

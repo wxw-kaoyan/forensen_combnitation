@@ -1,11 +1,10 @@
 #include "modules/commtool/realtimeparsepanel.h"
 
-#include "modules/parse/parser/single/protocolregistry.h"
-#include "modules/parse/parser/debugstream/debugframeparser.h"
-#include "modules/parse/parser/debugstream/eb614debugparser.h"
-#include "modules/parse/parser/other/epsonparser.h"
-#include "modules/parse/parser/other/ahrsaa5parser.h"
-#include "modules/parse/parser/other/im19parser.h"
+#include "modules/parse/parser/aa55/protocolregistry.h"
+#include "modules/parse/parser/aa55/debugparser.h"
+#include "modules/parse/parser/serial/epsonparser.h"
+#include "modules/parse/parser/serial/ahrsaa5parser.h"
+#include "modules/parse/parser/serial/im19parser.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -52,28 +51,24 @@ QList<RealtimeParsePanel::FrameEntry> RealtimeParsePanel::streamingFrames()
         list.append({d.pid, QStringLiteral("标准帧协议"), d.label});
     }
 
-    const struct { ProtocolID pid; const char *label; } kDbg[] = {
-        {ProtocolID::Debug_IMU,   "0x51 组合导航IMU"},
-        {ProtocolID::Debug_GPS,   "0x52 GNSS定位"},
-        {ProtocolID::Debug_DRTK,  "0x53 双天线RTK"},
-        {ProtocolID::Debug_OD,    "0x54 轮速/里程计"},
-        {ProtocolID::Debug_KF,    "0x55 卡尔曼滤波"},
-        {ProtocolID::Debug_Param, "0x56 固定参数"},
+    // 调试帧按帧 ID 分别列出，名称统一为 DEBUG 0xXXXX
+    const struct { ProtocolID pid; const char *label; } kDebug[] = {
+        {ProtocolID::Debug_IMU,        "DEBUG 0x51"},
+        {ProtocolID::Debug_GPS,        "DEBUG 0x52"},
+        {ProtocolID::Debug_DRTK,       "DEBUG 0x53"},
+        {ProtocolID::Debug_OD,         "DEBUG 0x54"},
+        {ProtocolID::Debug_KF,         "DEBUG 0x55"},
+        {ProtocolID::Debug_Param,      "DEBUG 0x56"},
+        {ProtocolID::Eb614_IMU,        "DEBUG 0x0101"},
+        {ProtocolID::Eb614_GPS,        "DEBUG 0x0111"},
+        {ProtocolID::Eb614_KF,         "DEBUG 0x0131"},
+        {ProtocolID::Fs982u_DRTK,      "DEBUG 0x0112"},
+        {ProtocolID::Fs982u_KF,        "DEBUG 0x0151"},
+        {ProtocolID::Fs982u_Param,     "DEBUG 0x0160"},
+        {ProtocolID::Fs982u_Increment, "DEBUG 0x0106"},
     };
-    for (const auto &e : kDbg)
-        list.append({e.pid, QStringLiteral("AG调试数据流"), QString::fromUtf8(e.label)});
-
-    const struct { ProtocolID pid; const char *label; } kEb[] = {
-        {ProtocolID::Eb614_IMU,          "0x0101 IMU原始"},
-        {ProtocolID::Eb614_GPS,          "0x0111 GNSS定位"},
-        {ProtocolID::Eb614_KF,           "0x0131 KF调试量"},
-        {ProtocolID::Fs982u_DRTK,        "0x0112 双天线航向"},
-        {ProtocolID::Fs982u_KF,          "0x0151 KF在线量"},
-        {ProtocolID::Fs982u_Param,       "0x0160 在线参数"},
-        {ProtocolID::Fs982u_Increment,   "0x0106 增量数据"},
-    };
-    for (const auto &e : kEb)
-        list.append({e.pid, QStringLiteral("614E-B/982U调试数据流"), QString::fromUtf8(e.label)});
+    for (const auto &e : kDebug)
+        list.append({e.pid, QStringLiteral("DEBUG数据"), QString::fromUtf8(e.label)});
 
     // 非 AA55 帧头的串口协议（切帧格式由 StreamFramer::FramingMode 选择）
     const struct { ProtocolID pid; const char *label; } kSerial[] = {
@@ -119,10 +114,8 @@ QStringList RealtimeParsePanel::fieldNames(ProtocolID pid)
             names << fd.name;
         return names;
     }
-    if (isDebugProtocol(pid))
-        return csvFields(DebugFrameParser::csvHeaderFor(pid));
-    if (isEb614Protocol(pid))
-        return csvFields(Eb614DebugParser::csvHeaderFor(pid));
+    if (isDebugStreamProtocol(pid))
+        return csvFields(DebugParser::csvHeaderFor(pid));
     if (pid == ProtocolID::Epson_Imu) {
         static EpsonParser parser;
         return csvFields(parser.csvHeader());
@@ -160,10 +153,8 @@ QStringList RealtimeParsePanel::fieldValues(ProtocolID pid, const ParsedFrame &f
             vals << fd.extract(f);
         return vals;
     }
-    if (isDebugProtocol(pid))
-        return csvFields(DebugFrameParser::formatFrameFor(pid, f));
-    if (isEb614Protocol(pid))
-        return csvFields(Eb614DebugParser::formatFrameFor(pid, f));
+    if (isDebugStreamProtocol(pid))
+        return csvFields(DebugParser::formatFrameFor(pid, f));
     if (pid == ProtocolID::Epson_Imu) {
         static EpsonParser parser;
         return csvFields(parser.formatFrame(f));
@@ -470,10 +461,6 @@ void RealtimeParsePanel::resetCounters()
     m_framerFound = 0;
     m_framerCrcRejected = 0;
     m_seenCount.clear();
-    // NAV_APPEND 的丢数判定用全局状态存"上一帧 GPS 时间"，
-    // 不复位的话上一轮/离线解析留下的 lastMs 会让新一轮首帧
-    // 间隔被算成几分钟，累计丢帧数瞬间虚增
-    resetNavGapStats();
     m_statusDirty = false;
     updateStatus();
 }

@@ -130,7 +130,7 @@ class AhrsAa5Parser : public ParserBase
 {
 public:
     QString buttonLabel() const override { return QStringLiteral("AHRS(AA A5)"); }
-    QString category() const override { return QStringLiteral("AHRS"); }
+    QString category() const override { return QStringLiteral("串口协议"); }
     ProtocolID protocolId() const override { return ProtocolID::Ahrs_Aa5; }
 
     QList<ParsedFrame> parse(const QByteArray &rawData) override

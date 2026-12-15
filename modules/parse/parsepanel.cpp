@@ -8,14 +8,11 @@
 #include "ui_parsepanel.h"
 #include "modules/parse/parser/parserbase.h"
 #include "modules/parse/parser/parserfactory.h"
-#include "modules/parse/parser/debugstream/debugframeparser.h"
-#include "modules/parse/parser/debugstream/eb614debugparser.h"
-#include "modules/parse/parser/single/protocolregistry.h"
-#include "modules/parse/parser/can/txcanparser.h"
+#include "modules/parse/parser/aa55/debugparser.h"
+#include "modules/parse/parser/aa55/protocolregistry.h"
+#include "modules/parse/parser/can/canparser.h"
 #include "modules/parse/parser/core/frameparser.h"
 #include "modules/parse/parser/core/byteorder.h"
-#include "columnextract.h"
-#include "downsampledialog.h"
 
 #include <QFileDialog>
 #include <QFileInfo>
@@ -262,27 +259,15 @@ static QByteArray tryRecoverTextMangledAa55(const QByteArray &raw)
     return out;
 }
 
-// ── 通用：按帧 ID 列表拆分导出多个 CSV（AG调试流 / 614E-B 共用） ──
-static int exportFrameCsvs(const QList<ParsedFrame> &frames, const QString &dir,
-                           const QList<ProtocolID> &pids, const QList<QString> &names,
-                           QString (*headerFn)(ProtocolID),
-                           QString (*formatFn)(ProtocolID, const ParsedFrame &))
+// 文件名安全化：去掉 Windows 非法字符
+static QString safeFileName(QString name)
 {
-    int written = 0;
-    for (int i = 0; i < pids.size(); ++i) {
-        QString text = headerFn(pids[i]);
-        for (const auto &f : frames) {
-            if (f.protocol == pids[i])
-                text += formatFn(pids[i], f);
-        }
-        QFile file(dir + QLatin1Char('/') + names[i]);
-        if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            file.write(text.toUtf8());
-            file.close();
-            ++written;
-        }
+    static const QString illegal = QStringLiteral("\\/:*?\"<>|");
+    for (QChar &c : name) {
+        if (illegal.contains(c) || c == QLatin1Char('\n') || c == QLatin1Char('\r'))
+            c = QLatin1Char('_');
     }
-    return written;
+    return name;
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -295,8 +280,6 @@ ParsePanel::ParsePanel(QWidget *parent)
     connect(ui->loadFileButton, &QPushButton::clicked, this, &ParsePanel::onLoadFileClicked);
     connect(ui->exportButton,   &QPushButton::clicked, this, &ParsePanel::onExportClicked);
     connect(ui->clearButton,    &QPushButton::clicked, this, &ParsePanel::onClearClicked);
-    connect(ui->newCodeButton,  &QPushButton::clicked, this, &ParsePanel::onNewCodeClicked);
-    connect(ui->downsampleButton, &QPushButton::clicked, this, &ParsePanel::onDownsampleClicked);
     connect(ui->protocolCombo, QOverload<int>::of(&QComboBox::activated),
             this, &ParsePanel::onProtocolComboActivated);
     setupProtocolCombo();
@@ -454,22 +437,18 @@ void ParsePanel::onProtocolComboActivated(int index)
         if (parserIdx < tmp.size()) {
             ParserBase *p = tmp[parserIdx];
             const ProtocolID pid = p->protocolId();
-            // 仅支持 CAN 日志(BLF / .log / .txt)的协议：
-            //   联试_CAN981 / 原极CAN调试协议 / A3协议解析
-            const bool canProtocol = (pid == ProtocolID::Can_RTK
-                                      || pid == ProtocolID::LsNav_Gps
-                                      || pid == ProtocolID::LsImuLog
-                                      || pid == ProtocolID::A3_Imu);
+            // 仅支持 CAN 日志(BLF / .log / .txt / .trc / .asc)的协议：CAN协议
+            const bool canProtocol = (pid == ProtocolID::Can_RTK);
             if (isBlf && !canProtocol) {
                 QMessageBox::information(this, QStringLiteral("提示"),
-                    QStringLiteral("BLF 文件请使用 联试_CAN981 / 原极CAN调试协议 / A3协议解析 协议解析。"));
+                    QStringLiteral("BLF 文件请使用「CAN协议」解析。"));
                 ui->protocolCombo->setCurrentIndex(0);
                 qDeleteAll(tmp);
                 return;
             }
             if (!isCanLog && canProtocol) {
                 QMessageBox::information(this, QStringLiteral("提示"),
-                    QStringLiteral("联试_CAN981 / 原极CAN调试协议 / A3协议解析 仅支持 BLF 或 CAN 文本日志(.log/.txt)。"));
+                    QStringLiteral("「CAN协议」仅支持 BLF 或 CAN 文本日志(.log/.txt/.trc/.asc)。"));
                 ui->protocolCombo->setCurrentIndex(0);
                 qDeleteAll(tmp);
                 return;
@@ -556,22 +535,6 @@ ParseResult ParsePanel::doParse(int protocolIndex, bool skipCrc,
 }
 
 // ═══════════════════════════════════════════════════
-//  New Code — 字段选择 + 重新编码导出
-// ═══════════════════════════════════════════════════
-
-void ParsePanel::onNewCodeClicked()
-{
-    ColumnExtractDialog dlg(this);
-    dlg.exec();
-}
-
-void ParsePanel::onDownsampleClicked()
-{
-    DownsampleDialog dlg(this);
-    dlg.exec();
-}
-
-// ═══════════════════════════════════════════════════
 //  导出
 // ═══════════════════════════════════════════════════
 
@@ -638,8 +601,7 @@ void ParsePanel::exportKaixinCsv()
 
 void ParsePanel::exportGroupedFrames(const QString &dialogTitle,
                                      const QString &emptyHint,
-                                     const QList<ProtocolID> &pids,
-                                     const QList<QString> &names,
+                                     const QList<ProtocolID> &order,
                                      QString (*headerFn)(ProtocolID),
                                      QString (*formatFn)(ProtocolID, const ParsedFrame &))
 {
@@ -649,7 +611,34 @@ void ParsePanel::exportGroupedFrames(const QString &dialogTitle,
     }
     const QString dir = QFileDialog::getExistingDirectory(this, dialogTitle);
     if (dir.isEmpty()) return;
-    const int written = exportFrameCsvs(m_cachedFrames, dir, pids, names, headerFn, formatFn);
+
+    // 按数据里实际出现的帧类型导出：顺序优先取 order，其余追加
+    QList<ProtocolID> pids;
+    for (ProtocolID p : order) {
+        for (const auto &f : m_cachedFrames) {
+            if (f.protocol == p) { pids.append(p); break; }
+        }
+    }
+    for (const auto &f : m_cachedFrames) {
+        if (!pids.contains(f.protocol))
+            pids.append(f.protocol);
+    }
+
+    int written = 0;
+    for (ProtocolID pid : pids) {
+        QString text = headerFn(pid);
+        for (const auto &f : m_cachedFrames) {
+            if (f.protocol == pid)
+                text += formatFn(pid, f);
+        }
+        const QString name = safeFileName(ParserBase::protocolNameStatic(pid)) + QStringLiteral(".csv");
+        QFile file(dir + QLatin1Char('/') + name);
+        if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            file.write(text.toUtf8());
+            file.close();
+            ++written;
+        }
+    }
     QMessageBox::information(this, QStringLiteral("导出成功"),
                              QStringLiteral("已导出 %1 个 CSV 到 %2")
                                  .arg(written).arg(dir));
@@ -710,74 +699,25 @@ void ParsePanel::onExportClicked()
         return;
     }
 
-    // DEBUG 调试数据：按帧 ID 导出 6 个 CSV
-    if (isDebugProtocol(m_activeProtocolId)) {
+    // DEBUG 数据：按数据里匹配到的帧 ID 分组导出 CSV
+    if (m_activeProtocolId == ProtocolID::Debug_IMU) {
         exportGroupedFrames(
             QStringLiteral("选择 DEBUG 数据导出目录"),
-            QStringLiteral("请先解析调试数据后再导出。"),
-            {ProtocolID::Debug_IMU, ProtocolID::Debug_GPS, ProtocolID::Debug_DRTK,
-             ProtocolID::Debug_OD, ProtocolID::Debug_KF, ProtocolID::Debug_Param},
-            {QStringLiteral("debug_0x51_组合导航IMU.csv"),
-             QStringLiteral("debug_0x52_GNSS定位.csv"),
-             QStringLiteral("debug_0x53_双天线RTK.csv"),
-             QStringLiteral("debug_0x54_轮速.csv"),
-             QStringLiteral("debug_0x55_卡尔曼滤波.csv"),
-             QStringLiteral("debug_0x56_参数.csv")},
-            &DebugFrameParser::csvHeaderFor,
-            &DebugFrameParser::formatFrameFor);
+            QStringLiteral("请先解析 DEBUG 数据后再导出。"),
+            DebugParser::pidOrder(),
+            &DebugParser::csvHeaderFor,
+            &DebugParser::formatFrameFor);
         return;
     }
 
-    // 614E-B / FS982U 调试数据：按帧 ID 导出
-    if (isEb614Protocol(m_activeProtocolId)) {
+    // CAN 协议：按数据里匹配到的报文类型分组导出 CSV
+    if (isCanFamilyProtocol(m_activeProtocolId)) {
         exportGroupedFrames(
-            QStringLiteral("选择 614E-B/982U 数据导出目录"),
-            QStringLiteral("请先解析 614E-B/982U 调试数据后再导出。"),
-            {ProtocolID::Eb614_IMU, ProtocolID::Eb614_GPS, ProtocolID::Eb614_KF,
-             ProtocolID::Fs982u_DRTK, ProtocolID::Fs982u_KF,
-             ProtocolID::Fs982u_Param, ProtocolID::Fs982u_Increment},
-            {QStringLiteral("614EB_0x0101_IMU.csv"),
-             QStringLiteral("614EB_0x0111_GNSS.csv"),
-             QStringLiteral("614EB_0x0131_KF.csv"),
-             QStringLiteral("982U_0x0112_双天线航向.csv"),
-             QStringLiteral("982U_0x0151_KF在线量.csv"),
-             QStringLiteral("982U_0x0160_在线参数.csv"),
-             QStringLiteral("982U_0x0106_增量数据.csv")},
-            &Eb614DebugParser::csvHeaderFor,
-            &Eb614DebugParser::formatFrameFor);
-        return;
-    }
-
-    // 原极CAN调试协议：按包组分导出 3 个 CSV（IMU 100Hz / GNSS 20Hz / 参数）
-    if (isLsNavProtocol(m_activeProtocolId)) {
-        exportGroupedFrames(
-            QStringLiteral("选择 原极CAN调试协议 数据导出目录"),
-            QStringLiteral("请先解析 原极CAN调试协议 数据后再导出。"),
-            {ProtocolID::LsNav_Imu, ProtocolID::LsNav_Gps, ProtocolID::LsNav_Param},
-            {QStringLiteral("原极CAN调试_IMU_100Hz.csv"),
-             QStringLiteral("原极CAN调试_GNSS_20Hz.csv"),
-             QStringLiteral("原极CAN调试_参数.csv")},
-            &LsNavParser::csvHeaderFor,
-            &LsNavParser::formatFrameFor);
-        return;
-    }
-
-    // 原极CAN协议：七组(姿态/陀螺/加表/周内秒/经纬度/高程/速度)分导出 7 个 CSV
-    if (isTxProtocol(m_activeProtocolId)) {
-        exportGroupedFrames(
-            QStringLiteral("选择 原极CAN协议 数据导出目录"),
-            QStringLiteral("请先解析 原极CAN协议 数据后再导出。"),
-            {ProtocolID::Tx_Att, ProtocolID::Tx_Gyro, ProtocolID::Tx_Accel,
-             ProtocolID::Tx_Sec, ProtocolID::Tx_Pos, ProtocolID::Tx_Height, ProtocolID::Tx_Vel},
-            {QStringLiteral("原极CAN_表9_0x19FFCC_姿态.csv"),
-             QStringLiteral("原极CAN_表10_0x19FFCD_陀螺.csv"),
-             QStringLiteral("原极CAN_表11_0x19FFCE_加表.csv"),
-             QStringLiteral("原极CAN_表12_0x19FFCE9B_周内秒.csv"),
-             QStringLiteral("原极CAN_表13_0x19CCFF_经纬度.csv"),
-             QStringLiteral("原极CAN_表14_0x19CCFF9B_高程.csv"),
-             QStringLiteral("原极CAN_表15_0x19FFD2_速度.csv")},
-            &TxCanParser::csvHeaderFor,
-            &TxCanParser::formatFrameFor);
+            QStringLiteral("选择 CAN 数据导出目录"),
+            QStringLiteral("请先解析 CAN 数据后再导出。"),
+            CanParser::pidOrder(),
+            &CanParser::csvHeaderFor,
+            &CanParser::formatFrameFor);
         return;
     }
 
