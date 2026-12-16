@@ -305,11 +305,12 @@ QString DebugParser::formatFrameFor(ProtocolID pid, const ParsedFrame &f)
     }
     case ProtocolID::Eb614_KF: {
         const auto &d = f.eb614Kf;
+        const double R2D = 180.0 / 3.14159265358979323846;   // pos 原始存储为弧度，导出转角度
         for (int i = 0; i < 21; ++i) c << QString::number(d.pk[i], 'f', 6);
         for (int i = 0; i < 6;  ++i) c << QString::number(d.innov[i], 'f', 6);
         c << QString::number(d.att[0], 'f', 6) << QString::number(d.att[1], 'f', 6) << QString::number(d.att[2], 'f', 6);
         c << QString::number(d.vel[0], 'f', 6) << QString::number(d.vel[1], 'f', 6) << QString::number(d.vel[2], 'f', 6);
-        c << QString::number(d.pos[0], 'f', 8) << QString::number(d.pos[1], 'f', 8) << QString::number(d.pos[2], 'f', 3);
+        c << QString::number(d.pos[0] * R2D, 'f', 8) << QString::number(d.pos[1] * R2D, 'f', 8) << QString::number(d.pos[2], 'f', 3);
         c << QString::number(d.gyro_bias[0], 'f', 6) << QString::number(d.gyro_bias[1], 'f', 6) << QString::number(d.gyro_bias[2], 'f', 6);
         c << QString::number(d.acceel_bias[0], 'f', 6) << QString::number(d.acceel_bias[1], 'f', 6) << QString::number(d.acceel_bias[2], 'f', 6);
         c << QString::number(d.gyro_scale[0], 'f', 6) << QString::number(d.gyro_scale[1], 'f', 6) << QString::number(d.gyro_scale[2], 'f', 6);

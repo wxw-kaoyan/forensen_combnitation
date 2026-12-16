@@ -16,6 +16,7 @@
 class CanBlfParser
 {
 public:
+    struct CanFrame { uint32_t id = 0; uint8_t data[8]; };
     CanBlfParser() = default;
 
     // 联试_CAN981 (0x1CEBFF9A, 5×8B 组一历元)
@@ -34,6 +35,10 @@ public:
                                       int &validGroups);
 
     static CanRtkData decodeRtkData(const uint8_t data[40]);
+    static LsNavImuData   decodeLsNavImu(const CanFrame p[3]);
+    static LsNavGpsData   decodeLsNavGps(const CanFrame p[8]);
+    static LsNavParamData decodeLsNavParam(const CanFrame p[3]);
+    static LsImuLogData   decodeLsImuLog(const uint8_t data[48]);
 
 private:
     static constexpr uint32_t TARGET_CAN_ID_RAW    = 0x9CEBFF9A;  // 0x1CEBFF9A (BLF 带扩展标志)
@@ -44,8 +49,6 @@ private:
     static constexpr uint32_t LS_IMULOG_CAN_ID     = 0x1FFFFF9A;
     static constexpr int BLF_HEADER_SIZE = 144;
     static constexpr int FRAMES_PER_GROUP = 5;
-
-    struct CanFrame { uint32_t id = 0; uint8_t data[8]; };
 
     // 收集目标 CAN 帧：自动识别 BLF / 文本日志
     QList<CanFrame> collectFrames(const QByteArray &rawData, uint32_t blfRawId,
@@ -63,11 +66,6 @@ private:
                                             QList<uint32_t> *groupIds = nullptr);
 
     static QList<CanFrame> scanCanFrames(const QByteArray &decompressed, uint32_t targetRawId);
-
-    static LsNavImuData   decodeLsNavImu(const CanFrame p[3]);
-    static LsNavGpsData   decodeLsNavGps(const CanFrame p[8]);
-    static LsNavParamData decodeLsNavParam(const CanFrame p[3]);
-    static LsImuLogData   decodeLsImuLog(const uint8_t data[48]);
 };
 
 #endif // CANBLFPARSER_H

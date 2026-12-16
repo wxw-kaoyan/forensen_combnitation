@@ -363,23 +363,24 @@ inline const char* protocolName(ProtocolID pid) {
         case ProtocolID::Rtcm_Rover:       return "RTCM转发(0x0188)";
         case ProtocolID::Tdcp:             return "TDCP调试(0x0199)";
         case ProtocolID::Kaixin_Data:   return "凯芯数据(0x0109~0x0114)";
-        case ProtocolID::Can_RTK:       return "联试_CAN981";
-        case ProtocolID::LsNav_Gps:     return "原极CAN调试-GNSS";
-        case ProtocolID::LsNav_Imu:     return "原极CAN调试-IMU";
-        case ProtocolID::LsNav_Param:   return "原极CAN调试-参数";
-        case ProtocolID::LsImuLog:      return "原极CAN调试-IMULOG";
+        case ProtocolID::Can_RTK:       return "CAN-RTK(0x1CEBFFxx)";
+        case ProtocolID::LsNav_Gps:     return "CAN-GNSS(0x1CFF9Bxx)";
+        case ProtocolID::LsNav_Imu:     return "CAN-IMU(0x1CFF9Bxx)";
+        case ProtocolID::LsNav_Param:   return "CAN-参数(0x1CFF9Bxx)";
+        case ProtocolID::LsImuLog:      return "CAN-IMULOG(0x1FFFFFxx)";
+        case ProtocolID::A3_Imu:        return "CAN-CANFD-IMU(0x272)";
         case ProtocolID::Novatel_BestPos: return "BESTPOS_诺瓦泰(42)";
         case ProtocolID::Aimrt_ImuBag:  return "AimRT IMU 录包(MCAP)";
         case ProtocolID::Novatel_PsrVel:  return "PSRVEL_诺瓦泰(100)";
         case ProtocolID::Epson_Imu:       return "爱普生IMU";
         case ProtocolID::Ahrs_Aa5:        return "AHRS(AA A5)";
-        case ProtocolID::Tx_Att:          return "原极CAN-姿态(0x19FFCCxx)";
-        case ProtocolID::Tx_Gyro:         return "原极CAN-陀螺(0x19FFCDxx)";
-        case ProtocolID::Tx_Accel:        return "原极CAN-加表(0x19FFCExx)";
-        case ProtocolID::Tx_Sec:          return "原极CAN-周内秒(0x19FFCE9B)";
-        case ProtocolID::Tx_Pos:          return "原极CAN-经纬度(0x19CCFFxx)";
-        case ProtocolID::Tx_Height:       return "原极CAN-高程(0x19CCFF9B)";
-        case ProtocolID::Tx_Vel:          return "原极CAN-速度(0x19FFD2xx)";
+        case ProtocolID::Tx_Att:          return "CAN-姿态(0x19FFCCxx)";
+        case ProtocolID::Tx_Gyro:         return "CAN-陀螺(0x19FFCDxx)";
+        case ProtocolID::Tx_Accel:        return "CAN-加表(0x19FFCExx)";
+        case ProtocolID::Tx_Sec:          return "CAN-周内秒(0x19FFCE9B)";
+        case ProtocolID::Tx_Pos:          return "CAN-经纬度(0x19CCFFxx)";
+        case ProtocolID::Tx_Height:       return "CAN-高程(0x19CCFF9B)";
+        case ProtocolID::Tx_Vel:          return "CAN-速度(0x19FFD2xx)";
         case ProtocolID::Im19_Mems:       return "IM19-MEMS(m)";
         case ProtocolID::Im19_Gnss:       return "IM19-GNSS(g)";
         case ProtocolID::Im19_Navi:       return "IM19-NAVI(n)";
@@ -896,7 +897,22 @@ struct Eb614KfData {
     float    innov[6];         // 量测新息
     float    att[3];           // 姿态 (roll/pitch/yaw, deg)
     float    vel[3];           // 速度 (N/E/D, m/s)
-    double   pos[3];           // 位置 (lat/lon/alt)
+    double   pos[3];           // 位置 (lat/lon rad, alt m)
+    float    gyro_bias[3];     // 陀螺零偏 (deg/s)
+    float    acceel_bias[3];   // 加表零偏 (g)
+    float    gyro_scale[3];    // 陀螺标度因数 (ppm)
+    float    est_lever_arm[3]; // 估计杆臂 (mm)
+    uint32_t itow;             // GPS 周内秒(ms)
+};
+
+// 0x0151 KF 在线量 (220B) = online_bias[3] + 0x0131 的其余字段
+struct Fs982uKfData {
+    float    online_bias[3];   // 在线零偏估计
+    float    pk[21];           // 协方差对角线(21状态)
+    float    innov[6];         // 量测新息
+    float    att[3];           // 姿态 (roll/pitch/yaw, deg)
+    float    vel[3];           // 速度 (N/E/D, m/s)
+    double   pos[3];           // 位置 (lat/lon rad, alt m)
     float    gyro_bias[3];     // 陀螺零偏 (deg/s)
     float    acceel_bias[3];   // 加表零偏 (g)
     float    gyro_scale[3];    // 陀螺标度因数 (ppm)
@@ -908,21 +924,6 @@ struct Eb614KfData {
 //  FS982U 调试数据流扩展帧（固件 26087）
 //  0x0112 与 0x0053 布局完全一致，直接复用 DebugDrtkData
 // ════════════════════════════════════════════════════════════════
-
-// 0x0151 KF 在线量 (220B) = online_bias[3] + 0x0131 的其余字段
-struct Fs982uKfData {
-    float    online_bias[3];   // 在线零偏估计
-    float    pk[21];           // 协方差对角线(21状态)
-    float    innov[6];         // 量测新息
-    float    att[3];           // 姿态 (roll/pitch/yaw, deg)
-    float    vel[3];           // 速度 (N/E/D, m/s)
-    double   pos[3];           // 位置 (lat/lon/alt)
-    float    gyro_bias[3];     // 陀螺零偏 (deg/s)
-    float    acceel_bias[3];   // 加表零偏 (g)
-    float    gyro_scale[3];    // 陀螺标度因数 (ppm)
-    float    est_lever_arm[3]; // 估计杆臂 (mm)
-    uint32_t itow;             // GPS 周内秒(ms)
-};
 
 // 0x0160 在线参数 (256B, 64 个 4 字节字段，顺序与固件 PARAM_STRUCT 一致)
 struct Fs982uParamData {

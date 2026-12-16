@@ -47,8 +47,9 @@ OtaPanel::OtaPanel(QWidget *parent)
     auto *linkLay = new QGridLayout(linkGroup);
 
     m_linkCombo = new QComboBox;
-    m_linkCombo->addItem(QStringLiteral("串口"), int(OtaWorker::Transport::Serial));
-    m_linkCombo->addItem(QStringLiteral("CAN"),  int(OtaWorker::Transport::Can));
+    m_linkCombo->addItem(QStringLiteral("串口"),  int(OtaWorker::Transport::Serial));
+    m_linkCombo->addItem(QStringLiteral("CAN"),   int(OtaWorker::Transport::Can));
+    m_linkCombo->addItem(QStringLiteral("CANFD"), int(OtaWorker::Transport::CanFd));
     linkLay->addWidget(new QLabel(QStringLiteral("链路:")), 0, 0);
     linkLay->addWidget(m_linkCombo, 0, 1);
 
@@ -72,41 +73,54 @@ OtaPanel::OtaPanel(QWidget *parent)
     serLay->addStretch();
     linkLay->addWidget(m_serialBox, 1, 0, 1, 4);
 
-    // CAN 行（预留：仅预留配置项与链路，流程待协议文档）
+    // CAN 行（原极 CAN OTA：上下行默认均为 0x64，标准帧，8 字节/帧分片）
     m_canBox = new QWidget;
     auto *canLay = new QHBoxLayout(m_canBox);
     canLay->setContentsMargins(0, 0, 0, 0);
     m_canChannelCombo = new QComboBox;
     m_canChannelCombo->setMinimumWidth(150);
     m_canBaudCombo = new QComboBox;
+    m_canFdBaudCombo = new QComboBox;
     m_canTxIdEdit = new QLineEdit;
     m_canTxIdEdit->setMaximumWidth(80);
     m_canTxIdEdit->setPlaceholderText(QStringLiteral("hex"));
+    m_canTxIdEdit->setText(QStringLiteral("64"));
     m_canRxIdEdit = new QLineEdit;
     m_canRxIdEdit->setMaximumWidth(80);
     m_canRxIdEdit->setPlaceholderText(QStringLiteral("hex"));
+    m_canRxIdEdit->setText(QStringLiteral("64"));
+    m_canExtCheck = new QCheckBox(QStringLiteral("扩展帧"));
+    m_canFdScanCheck = new QCheckBox(QStringLiteral("A3多设备扫描"));
+    m_canFdScanCheck->setToolTip(QStringLiteral("CANFD：广播 0x631 扫描 A3 子节点（0x531），再按 0x202+子节点ID 逐个升级"));
 
     for (const auto &ch : PcanConnection::availableChannels())
         m_canChannelCombo->addItem(ch.name, ch.handle);
     for (const auto &bd : PcanConnection::availableBaudrates())
         m_canBaudCombo->addItem(bd.name, bd.code);
+    for (const auto &fd : PcanConnection::availableFdBaudrates())
+        m_canFdBaudCombo->addItem(fd.name, fd.bitrate);
+    m_canFdBaudCombo->setVisible(false);
+    m_canFdScanCheck->setVisible(false);
 
     canLay->addWidget(new QLabel(QStringLiteral("通道:")));
     canLay->addWidget(m_canChannelCombo);
     canLay->addWidget(new QLabel(QStringLiteral("波特率:")));
     canLay->addWidget(m_canBaudCombo);
+    canLay->addWidget(m_canFdBaudCombo);
     canLay->addWidget(new QLabel(QStringLiteral("下发 ID:")));
     canLay->addWidget(m_canTxIdEdit);
     canLay->addWidget(new QLabel(QStringLiteral("上收 ID:")));
     canLay->addWidget(m_canRxIdEdit);
+    canLay->addWidget(m_canExtCheck);
+    canLay->addWidget(m_canFdScanCheck);
     canLay->addStretch();
     linkLay->addWidget(m_canBox, 2, 0, 1, 4);
 
     m_canHint = new QLabel;
     if (!PcanConnection::isDriverAvailable())
-        m_canHint->setText(QStringLiteral("⚠ PCAN 驱动不可用，CAN 链路无法使用（需安装 PEAK 驱动）"));
+        m_canHint->setText(QStringLiteral("⚠ PCAN 驱动不可用，CAN/CANFD 链路无法使用（需安装 PEAK 驱动）"));
     else
-        m_canHint->setText(QStringLiteral("提示：CAN 升级流程为预留接口，报文格式待协议文档确定"));
+        m_canHint->setText(QStringLiteral("提示：CAN=55AA 帧经 CAN ID 0x64（8B/帧）；CANFD=GD32 手册流程（扩展帧，≤64B/帧，含 A3 多设备扫描）"));
     linkLay->addWidget(m_canHint, 3, 0, 1, 4);
     m_canBox->setVisible(false);
     m_canHint->setVisible(false);
@@ -212,9 +226,26 @@ void OtaPanel::onLinkModeChanged(int index)
 {
     const int transport = m_linkCombo->itemData(index).toInt();
     const bool serial = (transport == int(OtaWorker::Transport::Serial));
+    const bool canFd  = (transport == int(OtaWorker::Transport::CanFd));
     m_serialBox->setVisible(serial);
     m_canBox->setVisible(!serial);
     m_canHint->setVisible(!serial);
+    m_canBaudCombo->setVisible(!canFd);
+    m_canFdBaudCombo->setVisible(canFd);
+    m_canFdScanCheck->setVisible(canFd);
+    if (canFd) {
+        m_canExtCheck->setChecked(true);   // CANFD 手册：扩展帧
+        if (m_canTxIdEdit->text().trimmed() == QStringLiteral("64"))
+            m_canTxIdEdit->setText(QStringLiteral("202"));
+        if (m_canRxIdEdit->text().trimmed() == QStringLiteral("64"))
+            m_canRxIdEdit->setText(QStringLiteral("202"));
+    } else if (transport == int(OtaWorker::Transport::Can)) {
+        m_canExtCheck->setChecked(false);
+        if (m_canTxIdEdit->text().trimmed() == QStringLiteral("202"))
+            m_canTxIdEdit->setText(QStringLiteral("64"));
+        if (m_canRxIdEdit->text().trimmed() == QStringLiteral("202"))
+            m_canRxIdEdit->setText(QStringLiteral("64"));
+    }
     // 读取版本只走串口的 AT 通道
     m_versionBtn->setEnabled(serial && m_worker == nullptr);
 }
@@ -314,13 +345,22 @@ void OtaPanel::startWorker(bool versionOnly)
                                  QStringLiteral("读取版本仅支持串口链路。"));
             return;
         }
-        cfg.transport = OtaWorker::Transport::Can;
+        const bool isFd = (m_linkCombo->currentData().toInt() == int(OtaWorker::Transport::CanFd));
+        cfg.transport = isFd ? OtaWorker::Transport::CanFd : OtaWorker::Transport::Can;
         cfg.canChannel  = m_canChannelCombo->currentData().toInt();
         cfg.canBaudCode = m_canBaudCombo->currentData().toInt();
+        cfg.canFdBitrate = m_canFdBaudCombo->currentData().toString();
+        cfg.canFdScanNodes = isFd && m_canFdScanCheck->isChecked();
+        cfg.canExtended = m_canExtCheck->isChecked();
+        if (isFd && cfg.canFdBitrate.isEmpty() && !PcanConnection::isFdSupported()) {
+            QMessageBox::warning(this, QStringLiteral("提示"),
+                                 QStringLiteral("当前 PCAN 驱动不支持 CANFD。"));
+            return;
+        }
         bool txOk = false, rxOk = false;
         cfg.canTxId = parseHexId(m_canTxIdEdit, &txOk);
         cfg.canRxId = parseHexId(m_canRxIdEdit, &rxOk);
-        if (!txOk || !rxOk) {
+        if (!cfg.canFdScanNodes && (!txOk || !rxOk)) {
             QMessageBox::warning(this, QStringLiteral("提示"),
                                  QStringLiteral("CAN 下发/上收 ID 需填写十六进制（如 7E0）。"));
             return;

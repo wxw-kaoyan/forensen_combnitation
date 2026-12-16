@@ -14,6 +14,8 @@ namespace {
 // 消息类型标志（TPCANMsg.MSGTYPE）
 constexpr quint8 PCAN_MESSAGE_RTR      = 0x01;
 constexpr quint8 PCAN_MESSAGE_EXTENDED = 0x02;
+constexpr quint8 PCAN_MESSAGE_FD       = 0x04;
+constexpr quint8 PCAN_MESSAGE_BRS      = 0x08;
 
 // 状态码（TPCANStatus，DWORD）
 constexpr quint32 PCAN_ERROR_OK          = 0x00000;
@@ -62,6 +64,13 @@ struct PcanMsg {
     quint8  len;
     quint8  data[8];
 };
+// CANFD 消息结构（TPCANMsgFD：ID + MSGTYPE + DLC + DATA[64]）
+struct PcanMsgFd {
+    quint32 id;
+    quint8  msgType;
+    quint8  dlc;
+    quint8  data[64];
+};
 // 时间戳结构（毫秒 + 溢出计数 + 微秒部分）
 struct PcanTimestamp {
     quint32 millis;
@@ -69,16 +78,53 @@ struct PcanTimestamp {
     quint16 micros;
 };
 static_assert(sizeof(PcanMsg) == 16, "TPCANMsg 布局与官方头文件不一致");
+static_assert(sizeof(PcanMsgFd) == 72, "TPCANMsgFD 布局与官方头文件不一致");
 static_assert(sizeof(PcanTimestamp) == 8, "TPCANTimestamp 布局与官方头文件不一致");
+
+// CANFD 波特率预设（f_clock=80MHz，按 PCAN-USB FD 实测可用组合）
+struct FdBaudEntry { const char *bitrate; const char *name; };
+constexpr FdBaudEntry kFdBaudTable[] = {
+    {"f_clock=80000000,nom_brp=10,nom_tseg1=5,nom_tseg2=2,nom_sjw=1,data_brp=2,data_tseg1=5,data_tseg2=2,data_sjw=1",
+     "1 Mbit/s / 5 Mbit/s"},
+    {"f_clock=80000000,nom_brp=10,nom_tseg1=5,nom_tseg2=2,nom_sjw=1,data_brp=5,data_tseg1=5,data_tseg2=2,data_sjw=1",
+     "1 Mbit/s / 2 Mbit/s"},
+    {"f_clock=80000000,nom_brp=20,nom_tseg1=5,nom_tseg2=2,nom_sjw=1,data_brp=2,data_tseg1=5,data_tseg2=2,data_sjw=1",
+     "500 kbit/s / 5 Mbit/s"},
+    {"f_clock=80000000,nom_brp=20,nom_tseg1=5,nom_tseg2=2,nom_sjw=1,data_brp=5,data_tseg1=5,data_tseg2=2,data_sjw=1",
+     "500 kbit/s / 2 Mbit/s"},
+};
+
+// CANFD DLC 码 ↔ 字节长度映射
+int dlcToLen(quint8 dlc)
+{
+    static const quint8 kLen[16] = {0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64};
+    return kLen[dlc & 0x0F];
+}
+
+quint8 lenToDlc(int len)
+{
+    if (len <= 8)  return quint8(len);
+    if (len <= 12) return 9;
+    if (len <= 16) return 10;
+    if (len <= 20) return 11;
+    if (len <= 24) return 12;
+    if (len <= 32) return 13;
+    if (len <= 48) return 14;
+    return 15;   // ≤64
+}
 
 // 导出函数指针（x64 下 __stdcall 等价默认约定；x86 下 PCANBasic.dll 为 stdcall）
 using CanInitializeFn   = quint32 (__stdcall *)(quint8 channel, quint16 btr0btr1,
                                                 quint8 hwType, quint32 ioPort,
                                                 quint16 interrupt);
+using CanInitializeFdFn = quint32 (__stdcall *)(quint8 channel, const char *bitrate);
 using CanUninitializeFn = quint32 (__stdcall *)(quint8 channel);
 using CanReadFn         = quint32 (__stdcall *)(quint8 channel, PcanMsg *msg,
                                                 PcanTimestamp *ts);
 using CanWriteFn        = quint32 (__stdcall *)(quint8 channel, const PcanMsg *msg);
+using CanReadFdFn       = quint32 (__stdcall *)(quint8 channel, PcanMsgFd *msg,
+                                                quint64 *tsUs);
+using CanWriteFdFn      = quint32 (__stdcall *)(quint8 channel, const PcanMsgFd *msg);
 using CanGetStatusFn    = quint32 (__stdcall *)(quint8 channel);
 using CanGetValueFn     = quint32 (__stdcall *)(quint8 channel, quint32 parameter,
                                                 void *buffer, quint32 bufferLength);
@@ -89,10 +135,14 @@ using CanGetErrorTextFn = quint32 (__stdcall *)(quint32 status, quint16 lang,
 struct Api
 {
     bool              ok        = false;
+    bool              fdOk      = false;
     CanInitializeFn   initialize   = nullptr;
+    CanInitializeFdFn initializeFd = nullptr;
     CanUninitializeFn uninitialize = nullptr;
     CanReadFn         read         = nullptr;
     CanWriteFn        write        = nullptr;
+    CanReadFdFn       readFd       = nullptr;
+    CanWriteFdFn      writeFd      = nullptr;
     CanGetStatusFn    getStatus    = nullptr;
     CanGetValueFn     getValue     = nullptr;
     CanGetErrorTextFn errorText    = nullptr;
@@ -129,19 +179,36 @@ bool PcanConnection::loadApi()
         return false;
 
     g_api.initialize   = reinterpret_cast<CanInitializeFn>(lib.resolve("CAN_Initialize"));
+    g_api.initializeFd = reinterpret_cast<CanInitializeFdFn>(lib.resolve("CAN_InitializeFD"));
     g_api.uninitialize = reinterpret_cast<CanUninitializeFn>(lib.resolve("CAN_Uninitialize"));
     g_api.read         = reinterpret_cast<CanReadFn>(lib.resolve("CAN_Read"));
     g_api.write        = reinterpret_cast<CanWriteFn>(lib.resolve("CAN_Write"));
+    g_api.readFd       = reinterpret_cast<CanReadFdFn>(lib.resolve("CAN_ReadFD"));
+    g_api.writeFd      = reinterpret_cast<CanWriteFdFn>(lib.resolve("CAN_WriteFD"));
     g_api.getStatus    = reinterpret_cast<CanGetStatusFn>(lib.resolve("CAN_GetStatus"));
     g_api.getValue     = reinterpret_cast<CanGetValueFn>(lib.resolve("CAN_GetValue"));
     g_api.errorText    = reinterpret_cast<CanGetErrorTextFn>(lib.resolve("CAN_GetErrorText"));
     g_api.ok = g_api.initialize && g_api.uninitialize && g_api.read && g_api.write;
+    g_api.fdOk = g_api.ok && g_api.initializeFd && g_api.readFd && g_api.writeFd;
     return g_api.ok;
 }
 
 bool PcanConnection::isDriverAvailable()
 {
     return loadApi();
+}
+
+bool PcanConnection::isFdSupported()
+{
+    return loadApi() && g_api.fdOk;
+}
+
+QList<PcanConnection::FdBaudInfo> PcanConnection::availableFdBaudrates()
+{
+    QList<FdBaudInfo> list;
+    for (const FdBaudEntry &b : kFdBaudTable)
+        list.append({ QString::fromLatin1(b.bitrate), QString::fromLatin1(b.name) });
+    return list;
 }
 
 QList<PcanConnection::ChannelInfo> PcanConnection::availableChannels()
@@ -246,6 +313,7 @@ void PcanConnection::cleanup()
     if (m_connected && g_api.ok)
         g_api.uninitialize(m_channel);
     m_connected = false;
+    m_fdMode = false;
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -263,6 +331,7 @@ void PcanConnection::connectToChannel(int channelHandle, int baudCode)
         return;
     }
 
+    m_fdMode = false;
     m_channel = quint8(channelHandle);
     // 后三个参数仅供非即插即用硬件（ISA）使用，即插即用通道传 0
     const quint32 st = g_api.initialize(m_channel, quint16(baudCode), 0, 0, 0);
@@ -280,6 +349,49 @@ void PcanConnection::connectToChannel(int channelHandle, int baudCode)
     emit connected();
 }
 
+void PcanConnection::connectToChannelFd(int channelHandle, const QString &bitrate)
+{
+    if (m_connected) {
+        emit logMessage(QStringLiteral("PCAN 已连接（通道 %1），请先断开")
+                            .arg(channelHexName(m_channel)));
+        return;
+    }
+    if (!loadApi()) {
+        emit errorOccurred(QStringLiteral("无法加载 PCANBasic.dll，请确认已安装 PEAK PCAN 驱动"));
+        return;
+    }
+    if (!g_api.fdOk) {
+        emit errorOccurred(QStringLiteral("当前 PCANBasic.dll 不支持 CANFD（缺少 CAN_InitializeFD 等接口）"));
+        return;
+    }
+
+    m_fdMode = true;
+    m_channel = quint8(channelHandle);
+    const QByteArray br = bitrate.toLatin1();
+    const quint32 st = g_api.initializeFd(m_channel, br.constData());
+    if (st != PCAN_ERROR_OK) {
+        m_fdMode = false;
+        emit errorOccurred(QStringLiteral("PCAN FD 初始化失败（通道 %1）：%2")
+                               .arg(channelHexName(m_channel)).arg(statusText(st)));
+        return;
+    }
+
+    m_connected    = true;
+    m_lastBusState = 0;
+    m_pollTimer->start();
+
+    QString brName = bitrate;
+    for (const FdBaudEntry &b : kFdBaudTable) {
+        if (bitrate == QString::fromLatin1(b.bitrate)) {
+            brName = QString::fromLatin1(b.name);
+            break;
+        }
+    }
+    emit logMessage(QStringLiteral("PCAN FD 已连接（通道 %1，速率 %2）")
+                        .arg(channelHexName(m_channel)).arg(brName));
+    emit connected();
+}
+
 void PcanConnection::disconnectFromChannel()
 {
     if (!m_connected)
@@ -290,6 +402,7 @@ void PcanConnection::disconnectFromChannel()
         g_api.uninitialize(m_channel);
     emit logMessage(QStringLiteral("PCAN 已断开（通道 %1）").arg(channelHexName(m_channel)));
     emit disconnected();
+    m_fdMode = false;
 }
 
 void PcanConnection::send(quint32 id, const QByteArray &data, bool extended)
@@ -298,6 +411,29 @@ void PcanConnection::send(quint32 id, const QByteArray &data, bool extended)
         emit logMessage(QStringLiteral("PCAN 未连接，发送被忽略"));
         return;
     }
+
+    if (m_fdMode) {
+        if (!g_api.fdOk) {
+            emit errorOccurred(QStringLiteral("当前 PCANBasic.dll 不支持 CANFD"));
+            return;
+        }
+        if (data.size() > 64) {
+            emit errorOccurred(QStringLiteral("CANFD 数据长度超限（≤64 字节，当前 %1）").arg(data.size()));
+            return;
+        }
+        PcanMsgFd msg{};
+        msg.id      = id;
+        msg.msgType = quint8(PCAN_MESSAGE_FD | PCAN_MESSAGE_BRS
+                             | (extended ? PCAN_MESSAGE_EXTENDED : 0));
+        msg.dlc     = lenToDlc(data.size());
+        if (!data.isEmpty())
+            std::memcpy(msg.data, data.constData(), size_t(data.size()));
+        const quint32 st = g_api.writeFd(m_channel, &msg);
+        if (st != PCAN_ERROR_OK)
+            emit errorOccurred(QStringLiteral("PCAN FD 发送失败：%1").arg(statusText(st)));
+        return;
+    }
+
     if (data.size() > 8) {
         emit errorOccurred(QStringLiteral("CAN 数据长度超限（≤8 字节，当前 %1）").arg(data.size()));
         return;
@@ -317,20 +453,42 @@ void PcanConnection::send(quint32 id, const QByteArray &data, bool extended)
 
 void PcanConnection::onPollTimer()
 {
-    PcanMsg       msg;
-    PcanTimestamp ts;
     // 单次最多排空 128 帧，防止高总线负载占死工作线程
     for (int i = 0; i < 128; ++i) {
-        const quint32 st = g_api.read(m_channel, &msg, &ts);
+        quint32  st      = PCAN_ERROR_OK;
+        quint32  id      = 0;
+        quint8   msgType = 0;
+        QByteArray data;
+        quint64  tsUs    = 0;
+
+        if (m_fdMode) {
+            PcanMsgFd msg{};
+            quint64 ts = 0;
+            st = g_api.readFd(m_channel, &msg, &ts);
+            if (st == PCAN_ERROR_OK) {
+                id      = msg.id;
+                msgType = msg.msgType;
+                data    = QByteArray(reinterpret_cast<const char *>(msg.data),
+                                     dlcToLen(msg.dlc));
+                tsUs    = ts;
+            }
+        } else {
+            PcanMsg        msg;
+            PcanTimestamp  ts;
+            st = g_api.read(m_channel, &msg, &ts);
+            if (st == PCAN_ERROR_OK) {
+                id      = msg.id;
+                msgType = msg.msgType;
+                data    = QByteArray(reinterpret_cast<const char *>(msg.data), msg.len);
+                // 毫秒计数器回绕次数 × 2^32 还原绝对毫秒，再并入微秒部分
+                const quint64 totalMs = quint64(ts.millis)
+                                      + (quint64(1) << 32) * ts.millisOverflow;
+                tsUs    = totalMs * 1000 + ts.micros;
+            }
+        }
+
         if (st == PCAN_ERROR_OK) {
-            // 毫秒计数器回绕次数 × 2^32 还原绝对毫秒，再并入微秒部分
-            const quint64 totalMs = quint64(ts.millis)
-                                  + (quint64(1) << 32) * ts.millisOverflow;
-            emit frameReceived(msg.id,
-                               QByteArray(reinterpret_cast<const char *>(msg.data),
-                                          msg.len),
-                               msg.msgType,
-                               totalMs * 1000 + ts.micros);
+            emit frameReceived(id, data, msgType, tsUs);
             continue;
         }
         if (st == PCAN_ERROR_QRCVEMPTY)

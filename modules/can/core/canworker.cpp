@@ -22,10 +22,13 @@ void CanWorker::ensureConnection()
     connect(m_conn, &PcanConnection::errorOccurred, this, &CanWorker::errorOccurred);
 }
 
-void CanWorker::open(int channelHandle, int baudCode)
+void CanWorker::open(int channelHandle, int baudCode, bool canFd, const QString &fdBitrate)
 {
     ensureConnection();
-    m_conn->connectToChannel(channelHandle, baudCode);
+    if (canFd)
+        m_conn->connectToChannelFd(channelHandle, fdBitrate);
+    else
+        m_conn->connectToChannel(channelHandle, baudCode);
 }
 
 void CanWorker::close()

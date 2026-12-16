@@ -30,6 +30,33 @@ constexpr int kBlockAckWaitMs      = 1000;   // 块 offset ACK 超时
 constexpr int kUpgradeRounds       = 3;      // 擦除→烧写→校验整轮重试（仅 CRC 不一致才重试）
 constexpr int kQuietBreakMs        = 100;    // 收到数据后静默多久视为读完整
 
+// ── CAN OTA 流程常量（按《CAN OTA升级手册》）──
+constexpr int kCanEnterWaitMs      = 2000;   // 进 BL 指令后等待设备重启进 Bootloader
+constexpr int kCanEraseDelayMs     = 2000;   // 发擦除指令后固定等待时长
+constexpr int kCanStayCount        = 10;     // 停留指令 HC32MCU_FORSENSE 发送次数
+constexpr int kCanStayIntervalMs   = 50;     // 停留指令发送间隔
+constexpr int kCanSyncMaxRetries   = 100;    // 未同步时继续发停留指令并重试同步的轮次
+constexpr int kCanEraseTries       = 3;      // 单轮擦除本地重试次数
+constexpr int kCanBlockRetryMax    = 100;    // 单块烧写重发上限（手册：retries>100 才失败）
+constexpr int kCanCrcSendCount     = 10;     // GET_CRC 发送次数
+constexpr int kCanCrcSendInterval  = 20;     // GET_CRC 发送间隔
+constexpr int kCanRebootCount      = 10;     // REBOOT 发送次数
+
+// ── CANFD OTA 流程常量（按《CANFD OTA 升级手册》）──
+constexpr char kDefaultCanFdBitrate[] =
+    "f_clock=80000000,nom_brp=10,nom_tseg1=5,nom_tseg2=2,nom_sjw=1,"
+    "data_brp=2,data_tseg1=5,data_tseg2=2,data_sjw=1";   // 1M/5M
+constexpr int kCanFdEnterWaitMs      = 50;    // 进 BL 指令后等待时长
+constexpr int kCanFdStayIntervalMs   = 5;     // 停留指令发送间隔
+constexpr int kCanFdSyncIntervalMs   = 10;    // GET_SYNC 发送间隔
+constexpr int kCanFdBlockRetryMax    = 10;    // 单块烧写重发上限（retries>10 失败）
+constexpr int kCanFdBlockRetryWaitMs = 2000;  // 重发自块后的 ACK 等待
+constexpr int kCanFdCrcSendInterval  = 10;    // GET_CRC 发送间隔
+constexpr int kCanFdRebootInterval   = 10;    // REBOOT 发送间隔
+constexpr int kCanFdScanRepeat       = 6;     // 广播扫描重复次数
+constexpr int kCanFdScanReadMs       = 120;   // 每次扫描接收窗口
+constexpr int kCanFdScanSleepMs      = 200;   // 每次扫描后等待
+
 qint64 nowMs()
 {
     return QDateTime::currentMSecsSinceEpoch();
@@ -88,7 +115,14 @@ bool OtaWorker::openTransport(int baud)
                 this, &OtaWorker::onTransportError);
         connect(m_can, &PcanConnection::frameReceived,
                 this, &OtaWorker::onCanFrame);
-        m_can->connectToChannel(m_cfg.canChannel, m_cfg.canBaudCode);
+        if (m_cfg.transport == Transport::CanFd) {
+            const QString bitrate = m_cfg.canFdBitrate.isEmpty()
+                                        ? QString::fromLatin1(kDefaultCanFdBitrate)
+                                        : m_cfg.canFdBitrate;
+            m_can->connectToChannelFd(m_cfg.canChannel, bitrate);
+        } else {
+            m_can->connectToChannel(m_cfg.canChannel, m_cfg.canBaudCode);
+        }
     }
     return true;
 }
@@ -148,10 +182,34 @@ void OtaWorker::onCanFrame(quint32 id, const QByteArray &data, quint8 msgType, q
 {
     Q_UNUSED(msgType);
     Q_UNUSED(timestampUs);
-    // 只收升级上行报文（ID 由配置指定，待 CAN 升级协议文档确认）
+
+    // CANFD A3 广播扫描：收集 0x531 扩展帧中的子节点 ID
+    if (m_canScanMode) {
+        if (id == OtaProtocol::kCanFdScanRxId && data.size() >= 8) {
+            const quint8 b0 = static_cast<quint8>(data.at(0));
+            const quint8 b1 = static_cast<quint8>(data.at(1));
+            if (b0 == 0xAA && b1 == 0x2D) {
+                // 最后两字节 ID_H ID_L 拼成 int16（大端）
+                const qint16 nid = static_cast<qint16>(
+                    (quint16(static_cast<quint8>(data.at(6))) << 8)
+                    | quint16(static_cast<quint8>(data.at(7))));
+                if (!m_canScanNodes.contains(nid))
+                    m_canScanNodes.append(nid);
+            }
+        }
+        return;
+    }
+
+    // 只收升级上行报文（ID 由配置/当前升级节点决定）
     if (id != m_cfg.canRxId)
         return;
+    // 上行 AA 55 帧经 CAN/CANFD 分片到达，逐字节喂给 ACK 状态机
     m_canRxBuf.append(data);
+    if (m_canRxBuf.size() > 8192)
+        m_canRxBuf = m_canRxBuf.right(4096);
+    for (char c : data)
+        feedRxByte(static_cast<uint8_t>(c));
+    m_lastRxMs = nowMs();
 }
 
 // ═══════════════════════════════════════════════════
@@ -423,9 +481,10 @@ bool OtaWorker::getSyncAck(int timeoutMs)
 bool OtaWorker::doSync(int timeoutMs)
 {
     const QByteArray syncCmd = OtaProtocol::buildLongCmd(OtaProtocol::GET_SYNC);
+    const int intervalMs = (m_cfg.transport == Transport::CanFd) ? kCanFdSyncIntervalMs : 20;
     for (int i = 0; i < 3; ++i) {
         tx(syncCmd);
-        if (!sleepMs(20))
+        if (!sleepMs(intervalMs))
             return false;
     }
     return getSyncAck(timeoutMs);
@@ -790,111 +849,485 @@ void OtaWorker::runReadVersionOnly()
 }
 
 // ═══════════════════════════════════════════════════
-//  CAN 升级（预留骨架）
+//  CAN 升级（原极 CAN OTA 手册：协议帧经 CAN ID 0x64 按 8 字节/帧传输）
 // ═══════════════════════════════════════════════════
 
-void OtaWorker::canSend(const QByteArray &payload)
+void OtaWorker::canSendRaw(quint32 id, const QByteArray &data, bool extended)
 {
     if (!m_can)
         return;
-    // TODO(CAN-OTA): 报文切分 / 流控规则待 CAN 升级协议文档确定；当前先按 8 字节/帧切分
-    for (int off = 0; off < payload.size(); off += 8)
-        m_can->send(m_cfg.canTxId, payload.mid(off, 8), m_cfg.canExtended);
+    // 经典 CAN：8 字节/帧；CANFD：64 字节/帧（末帧由 PcanConnection 按 DLC 补齐）
+    const int maxChunk = (m_cfg.transport == Transport::CanFd) ? 64 : 8;
+    for (int off = 0; off < data.size(); off += maxChunk)
+        m_can->send(id, data.mid(off, maxChunk), extended);
+}
+
+void OtaWorker::canSend(const QByteArray &payload)
+{
+    canSendRaw(m_cfg.canTxId, payload, m_cfg.canExtended);
+}
+
+void OtaWorker::canSendStayString()
+{
+    // 经典 CAN：HC32MCU_FORSENSE（16B → 2 个 8B 帧）
+    // CANFD：GD32MCU_FORSENSE（16B → 1 个 CANFD 帧）
+    const QByteArray str = (m_cfg.transport == Transport::CanFd)
+                               ? QByteArray(OtaProtocol::kCmdStayGd32)
+                               : QByteArray(OtaProtocol::kCmdStay);
+    tx(str);
 }
 
 bool OtaWorker::canEnterBoot()
 {
-    // TODO(CAN-OTA): 发送进入 Bootloader 报文并等待设备确认
-    emit logMessage(QStringLiteral("[CAN] 进入 Bootloader 步骤未实现（预留接口）"));
-    return false;
+    const bool fd = (m_cfg.transport == Transport::CanFd);
+    if (m_cfg.autoReset) {
+        const QByteArray enter = OtaProtocol::buildEnterBootCmd();
+        emit logMessage(QStringLiteral("[%1] 发送进入 Bootloader 指令（%2 字节 ×3，CAN ID 0x%3）")
+                            .arg(fd ? QStringLiteral("CANFD") : QStringLiteral("CAN"))
+                            .arg(enter.size()).arg(m_cfg.canTxId, 0, 16));
+        for (int i = 0; i < 3; ++i) {
+            tx(enter);
+            if (!sleepMs(20))
+                return false;
+        }
+        if (!sleepMs(fd ? kCanFdEnterWaitMs : kCanEnterWaitMs))
+            return false;
+    } else {
+        emit logMessage(QStringLiteral("手动模式：请确认设备已进入 Bootloader"));
+    }
+
+    // Bootloader 启动后主动发送 *_UPLOADER 字符串，此窗口内上位机需发送
+    // *_MCU_FORSENSE 让设备停留在 Bootloader 而不跳回 APP
+    // （CAN=HC32MCU_FORSENSE ×10 间隔 50ms；CANFD=GD32MCU_FORSENSE ×10 间隔 5ms）
+    emit logMessage(QStringLiteral("[%1] 发送停留指令 %2 ×%3")
+                        .arg(fd ? QStringLiteral("CANFD") : QStringLiteral("CAN"),
+                             QString::fromLatin1(fd ? OtaProtocol::kCmdStayGd32
+                                                    : OtaProtocol::kCmdStay))
+                        .arg(kCanStayCount));
+    const int stayInterval = fd ? kCanFdStayIntervalMs : kCanStayIntervalMs;
+    for (int i = 0; i < kCanStayCount; ++i) {
+        canSendStayString();
+        if (!sleepMs(stayInterval))
+            return false;
+    }
+    return true;
 }
 
 bool OtaWorker::canSyncBoot()
 {
-    // TODO(CAN-OTA): 握手/同步报文与应答判定
-    emit logMessage(QStringLiteral("[CAN] 同步 Bootloader 步骤未实现（预留接口）"));
+    const bool fd = (m_cfg.transport == Transport::CanFd);
+    if (doSync(kSyncTimeoutMs)) {
+        emit logMessage(QStringLiteral("bootloader 同步成功"));
+        return true;
+    }
+
+    // 手册流程：未同步时持续发停留指令并重试 do_sync()（期间可对设备断电再上电）
+    emit logMessage(QStringLiteral("[%1] 未同步到 bootloader，继续发送停留指令等待...")
+                        .arg(fd ? QStringLiteral("CANFD") : QStringLiteral("CAN")));
+    const int stayInterval = fd ? kCanFdStayIntervalMs : kCanStayIntervalMs;
+    for (int retry = 0; retry < kCanSyncMaxRetries; ++retry) {
+        if (m_cancel.load())
+            return false;
+        canSendStayString();
+        if (!sleepMs(stayInterval))
+            return false;
+        if (doSync(kSyncTimeoutMs)) {
+            emit logMessage(QStringLiteral("bootloader 同步成功"));
+            return true;
+        }
+        if ((retry + 1) % 10 == 0)
+            emit logMessage(QStringLiteral("[%1] 等待 bootloader 同步，可在此期间对设备断电再上电... (%2/%3)")
+                                .arg(fd ? QStringLiteral("CANFD") : QStringLiteral("CAN"))
+                                .arg(retry + 1).arg(kCanSyncMaxRetries));
+    }
     return false;
 }
 
 bool OtaWorker::canErase()
 {
-    // TODO(CAN-OTA): 擦除报文与超时
-    emit logMessage(QStringLiteral("[CAN] 擦除步骤未实现（预留接口）"));
-    return false;
+    clearAcks();
+    emit logMessage(QStringLiteral("正在擦除，最长等待 %1 秒...").arg(kEraseAckWaitMs / 1000));
+    tx(OtaProtocol::buildLongCmd(OtaProtocol::CHIP_ERASE));
+    // 手册：发送擦除指令后固定等待 2s，再等待成功 ACK（最长 30s）
+    if (!sleepMs(kCanEraseDelayMs))
+        return false;
+    if (!waitEvent(kEraseAckWaitMs, [this] { return m_ackOk; })) {
+        emit logMessage(QStringLiteral("擦除应答超时"));
+        return false;
+    }
+    emit logMessage(QStringLiteral("擦除成功"));
+    return true;
 }
 
 bool OtaWorker::canProgram(const QByteArray &fw)
 {
-    // TODO(CAN-OTA): 分包下发（切分/流控/块确认）
-    emit logMessage(QStringLiteral("[CAN] 烧写步骤未实现（预留接口），固件 %1 字节").arg(fw.size()));
-    return false;
+    const bool fd = (m_cfg.transport == Transport::CanFd);
+    const QString tag = fd ? QStringLiteral("CANFD") : QStringLiteral("CAN");
+    const uint32_t total = uint32_t(fw.size());
+    uint32_t sent = 0;
+
+    emit logMessage(QStringLiteral("[%1] 正在写入（%2 字节，%3 字节/块）...")
+                        .arg(tag).arg(total).arg(OtaProtocol::kBlockSize));
+
+    while (sent < total) {
+        if (m_cancel.load())
+            return false;
+
+        const uint32_t n = qMin<uint32_t>(uint32_t(OtaProtocol::kBlockSize), total - sent);
+        const QByteArray frame = OtaProtocol::buildDataFrame(
+            sent, uint16_t(n),
+            reinterpret_cast<const uint8_t*>(fw.constData()) + sent);
+
+        int retries = 0;
+        while (true) {
+            if (m_cancel.load())
+                return false;
+
+            clearAcks();
+            tx(frame);
+            // 设备写入 flash 成功后回 ACK_OFFSET(0x753D)，result 为已确认的 offset
+            const int ackWaitMs = (fd && retries > 0) ? kCanFdBlockRetryWaitMs : kBlockAckWaitMs;
+            if (waitEvent(ackWaitMs, [this, sent] {
+                    return m_gotOffsetAck && m_offsetAck == sent;
+                }))
+                break;
+
+            const int retryMax = fd ? kCanFdBlockRetryMax : kCanBlockRetryMax;
+            if (++retries > retryMax) {
+                emit logMessage(QStringLiteral("[%1] 数据包确认超时：偏移 %2，已重试 %3 次")
+                                    .arg(tag).arg(sent).arg(retryMax));
+                return false;
+            }
+            if (fd) {
+                // CANFD 手册：重发前仅等待 10ms，不做重同步
+                if (!sleepMs(10))
+                    return false;
+            } else {
+                // CAN 手册：未确认时先 do_sync() 重同步，再重发本块
+                if (!doSync(kSyncTimeoutMs))
+                    emit logMessage(QStringLiteral("[%1] 重同步未确认，继续重发本块").arg(tag));
+            }
+        }
+
+        sent += n;
+        emit progress(qBound(0, int(1.0 + (double(sent) / double(total)) * 80.0), 100));
+    }
+    emit logMessage(QStringLiteral("[%1] 固件全部发送完成（%2 字节）").arg(tag).arg(total));
+    return true;
 }
 
-bool OtaWorker::canVerifyCrc(uint32_t expectCrc)
+OtaWorker::CrcCheck OtaWorker::canVerifyCrc(uint32_t expectCrc)
 {
-    // TODO(CAN-OTA): 读回设备端 CRC 并比对
-    emit logMessage(QStringLiteral("[CAN] 校验步骤未实现（预留接口），期望 CRC=%1").arg(expectCrc));
-    return false;
+    const bool fd = (m_cfg.transport == Transport::CanFd);
+    const QString tag = fd ? QStringLiteral("CANFD") : QStringLiteral("CAN");
+    clearAcks();
+    const QByteArray crcCmd = OtaProtocol::buildLongCmd(OtaProtocol::GET_CRC);
+    const int interval = fd ? kCanFdCrcSendInterval : kCanCrcSendInterval;
+    for (int i = 0; i < kCanCrcSendCount; ++i) {
+        if (!sleepMs(interval))
+            return CrcCheck::NoAck;
+        tx(crcCmd);
+    }
+
+    emit logMessage(QStringLiteral("准备获取设备端 CRC"));
+    // 手册：发送后睡 1s，再留 1s 读应答
+    if (!sleepMs(1000))
+        return CrcCheck::NoAck;
+    if (!waitEvent(1000, [this] { return m_gotCrcAck; })) {
+        emit logMessage(QStringLiteral("[%1] 未收到芯片 CRC 应答").arg(tag));
+        return CrcCheck::NoAck;
+    }
+
+    emit logMessage(QStringLiteral("文件名中的 CRC：%1，设备端 CRC：%2").arg(expectCrc).arg(m_crcAck));
+    if (m_crcAck != expectCrc) {
+        emit logMessage(QStringLiteral("[%1] CRC 校验不通过").arg(tag));
+        return CrcCheck::Mismatch;
+    }
+    emit logMessage(QStringLiteral("[%1] CRC 校验通过").arg(tag));
+    return CrcCheck::Ok;
 }
 
 bool OtaWorker::canReboot()
 {
-    // TODO(CAN-OTA): 重启报文
-    emit logMessage(QStringLiteral("[CAN] 重启步骤未实现（预留接口）"));
-    return false;
+    const bool fd = (m_cfg.transport == Transport::CanFd);
+    const QByteArray rebootCmd = OtaProtocol::buildLongCmd(OtaProtocol::REBOOT);
+    const int interval = fd ? kCanFdRebootInterval : 20;
+    for (int i = 0; i < kCanRebootCount; ++i) {
+        tx(rebootCmd);
+        if (!sleepMs(interval))
+            return false;
+    }
+    emit logMessage(QStringLiteral("[%1] 已发送重启指令，设备将运行新固件")
+                        .arg(fd ? QStringLiteral("CANFD") : QStringLiteral("CAN")));
+    return true;
+}
+
+bool OtaWorker::canScanNodes()
+{
+    if (!m_can)
+        return false;
+    emit logMessage(QStringLiteral("[CANFD] 广播扫描 A3 子节点（TX=0x%1, RX=0x%2，扩展帧）")
+                        .arg(OtaProtocol::kCanFdScanTxId, 0, 16)
+                        .arg(OtaProtocol::kCanFdScanRxId, 0, 16));
+    m_canScanNodes.clear();
+    m_canScanMode = true;
+
+    const QByteArray scanCmd = QByteArray::fromHex("552DFFFFFFFFFFFF");
+    for (int i = 0; i < kCanFdScanRepeat; ++i) {
+        if (m_cancel.load()) {
+            m_canScanMode = false;
+            return false;
+        }
+        canSendRaw(OtaProtocol::kCanFdScanTxId, scanCmd, true);
+        waitEvent(kCanFdScanReadMs, [] { return false; });   // 接收窗口（保持事件循环以收帧）
+        if (!sleepMs(kCanFdScanSleepMs)) {
+            m_canScanMode = false;
+            return false;
+        }
+    }
+    m_canScanMode = false;
+
+    if (m_canScanNodes.isEmpty()) {
+        emit logMessage(QStringLiteral("[CANFD] 未扫描到 A3 子节点"));
+        return false;
+    }
+    emit logMessage(QStringLiteral("[CANFD] 扫描到 %1 个设备：").arg(m_canScanNodes.size()));
+    for (int i = 0; i < m_canScanNodes.size(); ++i) {
+        const qint16 nid = m_canScanNodes.at(i);
+        emit logMessage(QStringLiteral("  [%1] 子节点ID=%2 (0x%3)")
+                            .arg(i + 1).arg(nid)
+                            .arg(quint16(nid), 4, 16, QLatin1Char('0')));
+    }
+    return true;
+}
+
+bool OtaWorker::runCanUpgradeOnce(const QByteArray &fw, uint32_t expectCrc, QString *errMsg)
+{
+    auto failHere = [errMsg](const QString &msg) {
+        if (errMsg) *errMsg = msg;
+        return false;
+    };
+    const QString tag = (m_cfg.transport == Transport::CanFd) ? QStringLiteral("CANFD")
+                                                              : QStringLiteral("CAN");
+
+    // ── 进入 Bootloader 并同步 ──
+    emit phaseChanged(Phase::Resetting, QStringLiteral("发送进入指令，进入 Bootloader..."));
+    emit logMessage(QStringLiteral("[1/5] 进入 Bootloader"));
+    if (!canEnterBoot())
+        return failHere(m_cancel.load() ? QStringLiteral("已取消")
+                                        : QStringLiteral("进入 Bootloader 失败"));
+
+    emit phaseChanged(Phase::Handshaking, QStringLiteral("与 Bootloader 握手..."));
+    emit logMessage(QStringLiteral("[2/5] 等待 Bootloader 同步"));
+    if (!canSyncBoot())
+        return failHere(m_cancel.load()
+            ? QStringLiteral("已取消")
+            : QStringLiteral("Bootloader 同步失败：请确认设备已处于 Bootloader 且 CAN 通道正常"));
+
+    // ── 擦除 → 烧写 → 校验（最多 3 轮；擦除/烧写/校验失败都整轮重试）──
+    bool ok = false;
+    QString lastErr;
+    for (int round = 1; round <= kUpgradeRounds; ++round) {
+        if (m_cancel.load())
+            return failHere(QStringLiteral("已取消"));
+
+        if (round > 1) {
+            emit logMessage(QStringLiteral("───── 第 %1 轮重试（%2）─────").arg(round).arg(lastErr));
+            if (!doSync(kSyncTimeoutMs))
+                return failHere(QStringLiteral("重试前重新同步失败"));
+        }
+
+        emit phaseChanged(Phase::Erasing, QStringLiteral("擦除 Flash..."));
+        emit logMessage(QStringLiteral("[3/5] 擦除 APP 区域"));
+        bool erased = false;
+        for (int tries = 0; tries < kCanEraseTries && !erased; ++tries) {
+            if (m_cancel.load())
+                return failHere(QStringLiteral("已取消"));
+            if (tries > 0)
+                emit logMessage(QStringLiteral("[%1] 擦除失败，重试 %2/%3")
+                                    .arg(tag).arg(tries).arg(kCanEraseTries - 1));
+            erased = canErase();
+        }
+        if (!erased) {
+            lastErr = QStringLiteral("擦除失败");
+            emit logMessage(QStringLiteral("[%1] 擦除失败，重新开始本轮升级").arg(tag));
+            continue;
+        }
+        emit progress(1);
+
+        emit phaseChanged(Phase::Programming, QStringLiteral("烧写固件..."));
+        emit logMessage(QStringLiteral("[4/5] 写入固件"));
+        if (!canProgram(fw)) {
+            if (m_cancel.load())
+                return failHere(QStringLiteral("已取消"));
+            lastErr = QStringLiteral("烧写失败");
+            emit logMessage(QStringLiteral("[%1] 烧写失败，重新开始本轮升级").arg(tag));
+            continue;
+        }
+
+        if (expectCrc == 0) {
+            emit logMessage(QStringLiteral("[5/5] 固件无 #CRC 标识，跳过 CRC 校验"));
+            ok = true;
+            break;
+        }
+
+        emit phaseChanged(Phase::Verifying, QStringLiteral("CRC 校验..."));
+        emit logMessage(QStringLiteral("[5/5] CRC 校验"));
+        const CrcCheck rc = canVerifyCrc(expectCrc);
+        if (rc == CrcCheck::NoAck && m_cancel.load())
+            return failHere(QStringLiteral("已取消"));
+        if (rc != CrcCheck::Ok) {
+            lastErr = (rc == CrcCheck::Mismatch) ? QStringLiteral("CRC 校验不通过")
+                                                 : QStringLiteral("CRC 通信失败");
+            emit logMessage(QStringLiteral("[%1] %2，重新擦除并写入").arg(tag, lastErr));
+            continue;
+        }
+
+        ok = true;
+        break;
+    }
+
+    if (!ok) {
+        return failHere(QStringLiteral("升级失败：擦除/烧写/校验重试 %1 轮仍未通过（%2）")
+                            .arg(kUpgradeRounds).arg(lastErr));
+    }
+
+    // ── 重启 ──
+    if (!sleepMs(20))
+        return failHere(QStringLiteral("已取消"));
+    emit progress(100);
+    emit phaseChanged(Phase::Rebooting, QStringLiteral("重启设备..."));
+    emit logMessage(QStringLiteral("[5/5] 发送重启指令，让设备运行新 APP"));
+    if (!canReboot())
+        return failHere(QStringLiteral("已取消"));
+    if (!sleepMs(20))
+        return failHere(QStringLiteral("已取消"));
+    return true;
 }
 
 void OtaWorker::runCanUpgrade()
 {
-    // ── CAN 升级：与串口是两套流程（帧格式 / 寻址 / 时序均不同），
-    //    协议文档确定前只做传输接线与阶段骨架；文档到位后只需填充 canXxx 各步实现，
-    //    阶段切换 / 进度 / 日志 / 取消逻辑无需改动。──
-    emit progress(0);
-    emit logMessage(QStringLiteral("===== 开始 CAN OTA 升级 ====="));
-    emit logMessage(QStringLiteral("提示：CAN 升级流程为预留接口，待协议文档确定后实现"));
+    resetSession();
+    m_canRxBuf.clear();
 
+    // ── 0. 固件预检（纯本地，先于进入 BL，避免固件不合法时把设备留在 Bootloader）──
+    QFile fwFile(m_cfg.firmwarePath);
+    if (!fwFile.open(QIODevice::ReadOnly)) {
+        fail(QStringLiteral("无法打开固件文件：%1").arg(m_cfg.firmwarePath));
+        return;
+    }
+    const QByteArray fw = fwFile.readAll();
+    fwFile.close();
+
+    const QString fileName = QFileInfo(m_cfg.firmwarePath).fileName();
+    if (!fileName.endsWith(QStringLiteral(".firmware"), Qt::CaseInsensitive))
+        emit logMessage(QStringLiteral("提示：固件扩展名不是 .firmware（继续执行）"));
+
+    const uint32_t expectCrc = OtaProtocol::extractCrcFromFileName(fileName);
+    if (expectCrc == 0) {
+        if (!m_cfg.allowNoNameCrc) {
+            fail(QStringLiteral("固件文件名缺少 #CRC<CRC32> 标识，无法做升级后校验"));
+            return;
+        }
+        emit logMessage(QStringLiteral("[提示] 固件文件名未带 #CRC，本次升级将跳过 CRC32 校验"));
+    }
+    if (fw.size() <= 0 || fw.size() % 4 != 0) {
+        fail(QStringLiteral("固件大小 %1 非法（必须为 4 的倍数）").arg(fw.size()));
+        return;
+    }
+    emit logMessage(QStringLiteral("固件：%1，大小 %2 字节，文件名 CRC=%3")
+                        .arg(fileName).arg(fw.size()).arg(expectCrc));
+    QString crcErr;
+    const uint32_t localCrc = OtaProtocol::crc32File(m_cfg.firmwarePath, &crcErr);
+    if (localCrc != 0) {
+        emit logMessage(QStringLiteral("本地计算 CRC=%1%2")
+                            .arg(localCrc)
+                            .arg(localCrc == expectCrc ? QStringLiteral("（与文件名一致）")
+                                                       : QStringLiteral("（⚠ 与文件名不一致！）")));
+    } else if (!crcErr.isEmpty()) {
+        emit logMessage(QStringLiteral("本地 CRC 计算失败：%1").arg(crcErr));
+    }
+
+    const bool isFd = (m_cfg.transport == Transport::CanFd);
+
+    // ── 1. 连接链路 ──
+    emit progress(0);
+    emit logMessage(QStringLiteral("===== 开始 %1 OTA 升级 =====")
+                        .arg(isFd ? QStringLiteral("CANFD") : QStringLiteral("CAN")));
     emit phaseChanged(Phase::Connecting, QStringLiteral("打开 CAN 通道..."));
     if (!openTransport(0) || !waitConnected(kConnectWaitMs) || !m_connected) {
         fail(QStringLiteral("连接失败：%1").arg(
                  m_transportError.isEmpty() ? QStringLiteral("超时") : m_transportError));
         return;
     }
-    emit logMessage(QStringLiteral("CAN 通道已打开（channel=%1, bitrateCode=%2, txId=0x%3, rxId=0x%4）")
-                        .arg(m_cfg.canChannel).arg(m_cfg.canBaudCode)
-                        .arg(m_cfg.canTxId, 0, 16).arg(m_cfg.canRxId, 0, 16));
+    if (isFd) {
+        emit logMessage(QStringLiteral("CANFD 通道已打开（channel=%1, bitrate=%2, txId=0x%3, rxId=0x%4）")
+                            .arg(m_cfg.canChannel)
+                            .arg(m_cfg.canFdBitrate.isEmpty()
+                                     ? QString::fromLatin1(kDefaultCanFdBitrate)
+                                     : m_cfg.canFdBitrate)
+                            .arg(m_cfg.canTxId, 0, 16).arg(m_cfg.canRxId, 0, 16));
+    } else {
+        emit logMessage(QStringLiteral("CAN 通道已打开（channel=%1, bitrateCode=%2, txId=0x%3, rxId=0x%4）")
+                            .arg(m_cfg.canChannel).arg(m_cfg.canBaudCode)
+                            .arg(m_cfg.canTxId, 0, 16).arg(m_cfg.canRxId, 0, 16));
+    }
 
-    const struct { const char *name; bool ok; } steps[] = {
-        {"canEnterBoot", canEnterBoot()},
-        {"canSyncBoot",  canSyncBoot()},
-        {"canErase",     canErase()},
-    };
-    for (const auto &s : steps) {
-        if (!s.ok) {
-            fail(QStringLiteral("CAN 升级流程尚未实现（%1）：待 CAN 升级协议文档确定后填充")
-                     .arg(QString::fromLatin1(s.name)));
+    // ── A3 CANFD 多设备：广播扫描子节点后逐个升级 ──
+    if (isFd && m_cfg.canFdScanNodes) {
+        if (!canScanNodes()) {
+            fail(m_cancel.load() ? QStringLiteral("已取消") : QStringLiteral("未扫描到 A3 子节点"));
             return;
         }
+        const QList<qint16> nodes = m_canScanNodes;
+        int failed = 0;
+        for (int i = 0; i < nodes.size(); ++i) {
+            if (m_cancel.load()) { fail(QStringLiteral("已取消")); return; }
+            const qint16 nid = nodes.at(i);
+            const quint32 otaId = quint32((int(OtaProtocol::kCanFdOtaIdBase) + int(nid)) & 0x7FF);
+            m_cfg.canTxId = otaId;
+            m_cfg.canRxId = otaId;
+            m_cfg.canExtended = true;
+            resetAckParser();
+            m_canRxBuf.clear();
+
+            emit logMessage(QStringLiteral("\n===== 开始升级节点[%1/%2] 子节点ID=%3 (0x%4) TX=0x%5 RX=0x%6 =====")
+                                .arg(i + 1).arg(nodes.size()).arg(nid)
+                                .arg(quint16(nid), 4, 16, QLatin1Char('0'))
+                                .arg(otaId, 0, 16).arg(otaId, 0, 16));
+            QString err;
+            if (runCanUpgradeOnce(fw, expectCrc, &err)) {
+                emit logMessage(QStringLiteral("节点ID=%1 升级成功").arg(nid));
+            } else {
+                ++failed;
+                emit logMessage(QStringLiteral("节点ID=%1 升级失败：%2").arg(nid).arg(err));
+                if (m_cancel.load()) { fail(QStringLiteral("已取消")); return; }
+            }
+        }
+        emit logMessage(QStringLiteral("===== 全部节点升级结果：成功 %1 / 失败 %2 =====")
+                            .arg(nodes.size() - failed).arg(failed));
+        if (failed > 0) {
+            fail(QStringLiteral("%1 个节点升级失败").arg(failed));
+            return;
+        }
+        closeTransport();
+        emit phaseChanged(Phase::Done, QStringLiteral("升级成功"));
+        emit logMessage(QStringLiteral("===== ✓ 全部节点升级成功，对设备重新上电后即可正常使用 ====="));
+        emit finished(true, QStringLiteral("升级成功"));
+        return;
     }
 
-    emit phaseChanged(Phase::Programming, QStringLiteral("烧写固件..."));
-    if (!canProgram(QByteArray())) {
-        fail(QStringLiteral("CAN 升级流程尚未实现（canProgram）：待 CAN 升级协议文档确定后填充"));
+    // ── 单设备升级 ──
+    if (isFd)
+        m_cfg.canExtended = true;   // CANFD OTA 手册：使用扩展帧
+    QString err;
+    if (!runCanUpgradeOnce(fw, expectCrc, &err)) {
+        fail(err);
         return;
     }
-    emit phaseChanged(Phase::Verifying, QStringLiteral("CRC 校验..."));
-    if (!canVerifyCrc(0)) {
-        fail(QStringLiteral("CAN 升级流程尚未实现（canVerifyCrc）：待 CAN 升级协议文档确定后填充"));
-        return;
-    }
-    emit phaseChanged(Phase::Rebooting, QStringLiteral("重启设备..."));
-    if (!canReboot()) {
-        fail(QStringLiteral("CAN 升级流程尚未实现（canReboot）：待 CAN 升级协议文档确定后填充"));
-        return;
-    }
-
     closeTransport();
-    emit progress(100);
     emit phaseChanged(Phase::Done, QStringLiteral("升级成功"));
+    emit logMessage(QStringLiteral("===== ✓ 升级成功，对设备重新上电后即可正常使用 ====="));
     emit finished(true, QStringLiteral("升级成功"));
 }
 
@@ -915,7 +1348,7 @@ void OtaWorker::start()
         runReadVersionOnly();
         return;
     }
-    if (m_cfg.transport == Transport::Can) {
+    if (m_cfg.transport == Transport::Can || m_cfg.transport == Transport::CanFd) {
         runCanUpgrade();
         return;
     }

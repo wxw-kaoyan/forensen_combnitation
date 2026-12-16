@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QByteArray>
+#include <QString>
 
 class PcanConnection;
 
@@ -19,7 +20,7 @@ public:
     ~CanWorker() override;
 
 public slots:
-    void open(int channelHandle, int baudCode);
+    void open(int channelHandle, int baudCode, bool canFd, const QString &fdBitrate);
     void close();
     void sendFrame(quint32 id, const QByteArray &data, bool extended);
 

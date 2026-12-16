@@ -10,8 +10,8 @@
 class CanRtkParser : public ParserBase
 {
 public:
-    QString buttonLabel() const override { return QStringLiteral("联试_CAN981"); }
-    QString category() const override { return QStringLiteral("CAN RTK"); }
+    QString buttonLabel() const override { return QStringLiteral("CAN协议"); }
+    QString category() const override { return QStringLiteral("CAN协议"); }
     ProtocolID protocolId() const override { return ProtocolID::Can_RTK; }
 
     QList<ParsedFrame> parse(const QByteArray &rawData) override

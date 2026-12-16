@@ -56,7 +56,7 @@
             <string notr="true">font-size: 15px; font-weight: 600; color: #12263f;</string>
            </property>
            <property name="text">
-            <string>多功能测试数据分析平台</string>
+            <string>内部综合上位机</string>
            </property>
           </widget>
          </item>
@@ -91,7 +91,7 @@
           <string notr="true">font-size: 13px; color: #42556d; font-weight: 600;</string>
          </property>
          <property name="text">
-          <string>当前状态：框架设计阶段</string>
+          <string>当前状态：功能优化与定版</string>
          </property>
         </widget>
        </item>

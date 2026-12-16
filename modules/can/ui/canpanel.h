@@ -5,7 +5,11 @@
 #include <QByteArray>
 #include <QStringList>
 #include <QFile>
+#include <QHash>
+#include <QList>
+#include <memory>
 
+class CanRealtimeDecoder;
 class QComboBox;
 class QLineEdit;
 class QPushButton;
@@ -31,7 +35,7 @@ public:
     ~CanPanel() override;
 
 signals:
-    void requestOpen(int channelHandle, int baudCode);
+    void requestOpen(int channelHandle, int baudCode, bool canFd, const QString &fdBitrate);
     void requestClose();
     void requestSend(quint32 id, const QByteArray &data, bool extended);
 
@@ -49,7 +53,6 @@ private slots:
     void onClearRx();
     void onSaveClicked();
     void updateRate();
-    void refreshParsedTable();
 
 private:
     void buildUi();
@@ -57,18 +60,30 @@ private:
     void startWorker();
     void stopWorker();
     void appendLog(const QString &msg);
-    void appendRxRow(quint32 id, const QByteArray &data, quint8 msgType,
-                     quint64 timestampUs);
+    void appendRxRow(quint64 rowKey, quint32 id, const QByteArray &data, quint8 msgType,
+                     quint64 timestampUs, const QString &parsedText);
     void writeSaveFrame(quint32 id, const QByteArray &data, quint8 msgType,
                         quint64 timestampUs);
-    void handleParsedFrame(quint32 id, const QByteArray &data, quint64 timestampUs);
+    QString handleParsedFrame(quint32 id, const QByteArray &data, quint64 timestampUs,
+                              quint64 *rowKey);
     void setConnectedState(bool connected);
     bool parseTxId(quint32 *id) const;
     bool parseTxData(QByteArray *data) const;
+    void loadQuickCommands();
+    void saveQuickCommands();
+    void appendQuickCommand(const QString &idText, bool ext, const QString &dataText,
+                            const QString &note);
+    void applyQuickCommand(int index);
+    void saveCurrentQuickCommand();
+    void deleteCurrentQuickCommand();
+    void flushPendingRows();
+    void updateParsedLabel();
 
     // 连接
     QComboBox   *m_channelCombo = nullptr;
     QComboBox   *m_baudCombo    = nullptr;
+    QCheckBox   *m_fdCheck       = nullptr;   // CANFD 模式
+    QComboBox   *m_fdBaudCombo   = nullptr;   // CANFD 标称/数据波特率
     QPushButton *m_refreshBtn   = nullptr;
     QPushButton *m_connectBtn   = nullptr;
     QLabel      *m_statusLabel  = nullptr;
@@ -81,7 +96,13 @@ private:
     QCheckBox   *m_periodicCheck = nullptr;
     QSpinBox    *m_periodSpin   = nullptr;
     QPushButton *m_sendBtn      = nullptr;
+    QComboBox   *m_quickCombo   = nullptr;
+    QPushButton *m_quickSaveBtn = nullptr;
+    QPushButton *m_quickDelBtn  = nullptr;
     QTimer      *m_periodTimer  = nullptr;
+
+    // 快捷指令列表（每项: id|ext|data）
+    QStringList m_quickCommands;
 
     // 接收
     QCheckBox   *m_pauseCheck   = nullptr;
@@ -95,18 +116,25 @@ private:
 
     QTextEdit   *m_logEdit      = nullptr;
 
-    // 实时解析（同星/原极 CAN，7 类最新值）
-    enum { kParseRows = 7 };
+    // 实时解析（解析结果直接追加在接收行右侧「解析结果」列）
     QCheckBox    *m_parseCheck      = nullptr;
+    QCheckBox    *m_rawRateCheck    = nullptr;   // 勾选=按原始采样率刷新，否则 10Hz
     QLabel       *m_parseCountLabel = nullptr;
-    QTableWidget *m_parseTable      = nullptr;
-    QTimer       *m_parseTimer      = nullptr;
+    std::unique_ptr<CanRealtimeDecoder> m_decoder;
+    QTimer      *m_refreshTimer    = nullptr;   // 默认 10Hz 界面刷新
+    struct PendingRow {
+        quint64    rowKey = 0;
+        quint32    id = 0;
+        QByteArray data;
+        quint8     msgType = 0;
+        quint64    timestampUs = 0;
+        QString    parsedText;
+    };
+    QList<PendingRow> m_pendingRows;
+    // 接收表按报文类型（未知帧按 CAN ID）去重，每类只保留最新一行
+    QHash<quint64, int> m_rowByKey;
     quint64       m_parsedCount     = 0;
     quint64       m_unknownCount    = 0;
-    bool          m_parsedValid[kParseRows] = {};
-    quint32       m_parsedId[kParseRows]    = {};
-    quint64       m_parsedN[kParseRows]     = {};
-    QStringList   m_parsedValues[kParseRows];
 
     QThread   *m_thread = nullptr;
     CanWorker *m_worker = nullptr;
@@ -120,6 +148,7 @@ private:
     quint64 m_firstTs   = 0;      // 首帧设备时间戳（微秒）
     quint64 m_rxCount   = 0;      // 累计接收帧数
     quint64 m_lastRate  = 0;      // 上一秒的帧数快照
+    QHash<quint32, quint64> m_lastIdTs;  // 每个 CAN ID 的上一帧时间戳，用于算数据频率
     bool    m_connected = false;
 };
 

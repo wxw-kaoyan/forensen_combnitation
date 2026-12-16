@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QByteArray>
 #include <QString>
+#include <QList>
 #include <atomic>
 #include <functional>
 #include "modules/ota/core/otaprotocol.h"
@@ -22,16 +23,20 @@ class PcanConnection;
 //        → 擦除 → 64B/块烧写 → CRC 校验(不一致才整轮重试) → 无条件重启
 //        → 读升级后版本 → AT+SETYES 恢复设备主动输出。
 //      升级是否成功以 CRC 读回比对为准，读版本只作参考。
-//    · Can：预留骨架。CAN 升级是另一套流程（帧格式/时序不同），
-//      协议文档确定前只保留阶段接口（canEnterBoot/canSyncBoot/canErase/
-//      canProgram/canVerifyCrc/canReboot）与传输接线（common/pcanconnection），
-//      上层阶段切换/进度/日志/取消逻辑无需改动。
+//    · Can：已实现。协议帧与串口相同（55 AA / AA 55），通过 CAN 报文
+//      （默认 ID 0x64，标准帧）按 8 字节/帧切片传输：
+//        进 BL 固定帧 ×3 + 等 2s → 停留指令字符串 ×10（50ms）
+//        → 同步 → 擦除（最多 3 次）→ 64B/块烧写（offset ACK 确认，重试 100）
+//        → CRC 读回比对 → 重启 ×10；擦除/烧写/校验共用 3 轮重试。
+//    · CanFd：已实现。按《CANFD OTA 升级手册》，协议帧经 CANFD 按 64 字节/帧
+//      传输（扩展帧），停留指令为 GD32MCU_FORSENSE、时序更紧凑、烧写重试 10 次
+//      且不重同步；支持 A3 广播扫描子节点（0x631/0x531）后按 0x202+node_id 逐个升级。
 // ════════════════════════════════════════════════════════════════
 class OtaWorker : public QObject
 {
     Q_OBJECT
 public:
-    enum class Transport { Serial, Can };
+    enum class Transport { Serial, Can, CanFd };
     enum class Phase {
         Idle, Connecting, Resetting, Handshaking, Erasing,
         Programming, Verifying, Rebooting, Done, Failed
@@ -51,12 +56,14 @@ public:
         // 固件名可不带 #CRC（true=允许，此时跳过 CRC32 校验）
         bool    allowNoNameCrc = true;
 
-        // ── CAN（预留，协议确定后启用）──
-        int      canChannel  = 0;     // PcanConnection::availableChannels() 的 handle
-        int      canBaudCode = 0;     // PcanConnection::availableBaudrates() 的 code
-        uint32_t canTxId     = 0;     // 下发报文 ID（待协议文档）
-        uint32_t canRxId     = 0;     // 上收报文 ID（待协议文档）
-        bool     canExtended = false; // 是否扩展帧
+        // ── CAN / CANFD ──
+        int      canChannel  = 0;       // PcanConnection::availableChannels() 的 handle
+        int      canBaudCode = 0;       // PcanConnection::availableBaudrates() 的 code
+        uint32_t canTxId     = 0x64;    // 下发报文 CAN ID（CANFD 默认 0x202 扩展帧）
+        uint32_t canRxId     = 0x64;    // 上收报文 CAN ID
+        bool     canExtended = false;   // 是否扩展帧（CANFD 默认 true）
+        QString  canFdBitrate;          // CANFD bitrate 字符串（空=默认 1M/5M）
+        bool     canFdScanNodes = false;// CANFD：先扫描 A3 子节点再逐个升级
 
         // 只读取版本，不擦写（UI「读取版本」按钮用；仅串口链路）
         bool    versionOnly = false;
@@ -125,14 +132,18 @@ private:
     void runReadVersionOnly();
     void runCanUpgrade();
 
-    // ── CAN 升级流程（预留骨架：待 CAN 升级协议文档确定后填写）──
+    // ── CAN / CANFD 升级流程（原极 CAN/CANFD OTA）──
     bool canEnterBoot();
     bool canSyncBoot();
     bool canErase();
     bool canProgram(const QByteArray &fw);
-    bool canVerifyCrc(uint32_t expectCrc);
+    CrcCheck canVerifyCrc(uint32_t expectCrc);
     bool canReboot();
     void canSend(const QByteArray &payload);
+    void canSendRaw(quint32 id, const QByteArray &data, bool extended);
+    void canSendStayString();                 // 裸字符串（CAN=HC32 / CANFD=GD32）
+    bool canScanNodes();                      // CANFD A3 广播扫描子节点
+    bool runCanUpgradeOnce(const QByteArray &fw, uint32_t expectCrc, QString *errMsg);
 
     // ── 成员 ──
     Config   m_cfg;
@@ -170,8 +181,12 @@ private:
     bool     m_gotOffsetAck = false;
     uint32_t m_offsetAck = 0;       // 0x753D result
 
-    // CAN 收帧缓冲（预留）
+    // CAN 收帧拼接缓冲（用于检测 Bootloader 主动上报的字符串/排查）
     QByteArray m_canRxBuf;
+
+    // CANFD A3 节点扫描状态
+    bool          m_canScanMode = false;
+    QList<qint16> m_canScanNodes;
 };
 
 #endif // OTAWORKER_H

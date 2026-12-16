@@ -35,11 +35,17 @@ enum Cmd : uint16_t {
 constexpr int kBlockSize = 64;       // 烧写块大小（字节）
 constexpr int kBootBaud  = 115200;   // 缺省串口波特率兜底值
 
+// CANFD OTA（A3）扫描：广播查询子节点
+constexpr uint32_t kCanFdScanTxId = 0x631;   // 扩展帧，内容 55 2D FF FF FF FF FF FF
+constexpr uint32_t kCanFdScanRxId = 0x531;   // 扩展帧，AA 2D + float node_id + ID_H ID_L
+constexpr uint32_t kCanFdOtaIdBase = 0x202;  // OTA ID = 0x202 + 子节点ID
+
 // ── AT / 文本指令（进 BL 前后用于压停/恢复设备主动输出、读版本）──
 constexpr char kCmdSetNo[]   = "AT+SETNO\r\n";        // 让设备停止主动输出
 constexpr char kCmdSetYes[]  = "AT+SETYES\r\n";       // 恢复设备主动输出
 constexpr char kCmdVersion[] = "AT+VERSION\r\n";      // 读版本（应答原样返回，不解析）
-constexpr char kCmdStay[]    = "HC32MCU_FORSENSE";    // Bootloader 停留指令
+constexpr char kCmdStay[]    = "HC32MCU_FORSENSE";    // HC32 串口/CAN Bootloader 停留指令
+constexpr char kCmdStayGd32[] = "GD32MCU_FORSENSE";   // GD32 CANFD Bootloader 停留指令
 
 // ── CRC32（初值 1，与参考工具 crc_crc32 一致）──
 uint32_t crc32(const uint8_t *data, int len, uint32_t init = 1);

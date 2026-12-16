@@ -1,7 +1,7 @@
 #include "modules/can/ui/canpanel.h"
 #include "modules/can/core/canworker.h"
 #include "common/pcanconnection.h"
-#include "modules/parse/parser/can/txcanparser.h"
+#include "modules/parse/parser/can/canrealtimedecoder.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -19,24 +19,130 @@
 #include <QThread>
 #include <QMetaObject>
 #include <QFileDialog>
+#include <QInputDialog>
 #include <QMessageBox>
 #include <QDateTime>
+#include <QSettings>
+#include <QCoreApplication>
 #include <cstring>
 
 namespace {
 
-// 解析表固定行序：姿态/陀螺/加表/周内秒/经纬度/高程/速度
-int rowForProtocol(ProtocolID pid)
+QString quickStorePath()
 {
-    switch (pid) {
-    case ProtocolID::Tx_Att:    return 0;
-    case ProtocolID::Tx_Gyro:   return 1;
-    case ProtocolID::Tx_Accel:  return 2;
-    case ProtocolID::Tx_Sec:    return 3;
-    case ProtocolID::Tx_Pos:    return 4;
-    case ProtocolID::Tx_Height: return 5;
-    case ProtocolID::Tx_Vel:    return 6;
-    default:                    return -1;
+    return QCoreApplication::applicationDirPath() + QStringLiteral("/can_quick_commands.ini");
+}
+
+QString quickLabel(const QString &entry)
+{
+    const QStringList p = entry.split(QLatin1Char('|'));
+    if (p.size() < 3)
+        return entry;
+    QString label = QStringLiteral("%1  [%2]  %3")
+        .arg(p.at(0), p.at(1) == QStringLiteral("1") ? QStringLiteral("扩展") : QStringLiteral("标准"),
+             p.at(2).isEmpty() ? QStringLiteral("-") : p.at(2));
+    const QString note = p.value(3).trimmed();
+    if (!note.isEmpty())
+        label += QStringLiteral("  #") + note;
+    return label;
+}
+
+QString formatParsedDisplay(const ParsedFrame &f)
+{
+    switch (f.protocol) {
+    case ProtocolID::Can_RTK: {
+        const auto &d = f.canRtk;
+        return QStringLiteral("定位 %1  卫星 %2  纬 %3  经 %4  高 %5 m  前向速度 %6 m/s  航向 %7")
+            .arg(d.fixType).arg(d.numSatellites)
+            .arg(d.latitude, 0, 'f', 7).arg(d.longitude, 0, 'f', 7)
+            .arg(d.altitude, 0, 'f', 3).arg(d.forwardSpeed, 0, 'f', 3)
+            .arg(d.sdRaw != 0xFFFF ? QString::number(d.speedDirection, 'f', 2) : QStringLiteral("N/A"));
+    }
+    case ProtocolID::LsNav_Imu: {
+        const auto &d = f.lsNavImu;
+        return QStringLiteral("周内毫秒 %1  加表(%2,%3,%4) g  陀螺(%5,%6,%7) °/s  温度 %8 C")
+            .arg(d.timeGpsMs)
+            .arg(d.accel[0], 0, 'f', 4).arg(d.accel[1], 0, 'f', 4).arg(d.accel[2], 0, 'f', 4)
+            .arg(d.gyro[0], 0, 'f', 3).arg(d.gyro[1], 0, 'f', 3).arg(d.gyro[2], 0, 'f', 3)
+            .arg(d.temperature, 0, 'f', 1);
+    }
+    case ProtocolID::LsNav_Gps: {
+        const auto &d = f.lsNavGps;
+        return QStringLiteral("周内毫秒 %1  定位 %2  星 %3/%4  纬 %5  经 %6  高 %7 m  地速 %8 m/s  航向 %9")
+            .arg(d.itow).arg(d.fixType).arg(d.numSV).arg(d.multiSVs)
+            .arg(d.lat, 0, 'f', 7).arg(d.lon, 0, 'f', 7).arg(d.alt, 0, 'f', 3)
+            .arg(d.gspeed, 0, 'f', 3).arg(d.headMot, 0, 'f', 2);
+    }
+    case ProtocolID::LsNav_Param: {
+        const auto &d = f.lsNavParam;
+        return QStringLiteral("主天线杆臂(%1,%2,%3) m  后轮杆臂(%4,%5,%6) m  版本 %7  重启原因 %8")
+            .arg(d.gpsPosX / 100.0, 0, 'f', 2)
+            .arg(d.gpsPosY / 100.0, 0, 'f', 2)
+            .arg(d.gpsPosZ / 100.0, 0, 'f', 2)
+            .arg(d.odPosX / 100.0, 0, 'f', 2)
+            .arg(d.odPosY / 100.0, 0, 'f', 2)
+            .arg(d.odPosZ / 100.0, 0, 'f', 2)
+            .arg(d.version).arg(d.resetReason);
+    }
+    case ProtocolID::LsImuLog: {
+        const auto &d = f.lsImuLog;
+        return QStringLiteral("滤波状态 %1  重置 %2  静态 %3  初始化航向 %4°  陀螺Z零偏 %5 deg/h  安装偏差 %6°/%7°  残差(%8,%9,%10) m")
+            .arg(d.filterState).arg(d.resetFlag).arg(d.staticFlag)
+            .arg(d.initHeading, 0, 'f', 2).arg(d.gyroZBias, 0, 'f', 0)
+            .arg(d.yawInstallBias, 0, 'f', 2).arg(d.pitchInstallBias, 0, 'f', 2)
+            .arg(d.resN, 0, 'f', 2).arg(d.resE, 0, 'f', 2).arg(d.resU, 0, 'f', 2);
+    }
+    case ProtocolID::A3_Imu: {
+        const auto &a = f.a3Imu;
+        return QStringLiteral("Cycle %1  GPS周 %2  周内毫秒 %3  陀螺(%4,%5,%6) °/s  加表(%7,%8,%9) m/s²  温度 %10 C  Q(%11,%12,%13,%14)  状态 0x%15")
+            .arg(a.cycle).arg(a.gpsWeek).arg(a.gpsWeekMs)
+            .arg(a.gyro[0], 0, 'f', 3).arg(a.gyro[1], 0, 'f', 3).arg(a.gyro[2], 0, 'f', 3)
+            .arg(a.accel[0], 0, 'f', 3).arg(a.accel[1], 0, 'f', 3).arg(a.accel[2], 0, 'f', 3)
+            .arg(a.temperature, 0, 'f', 2)
+            .arg(a.quat[0], 0, 'f', 4).arg(a.quat[1], 0, 'f', 4)
+            .arg(a.quat[2], 0, 'f', 4).arg(a.quat[3], 0, 'f', 4)
+            .arg(a.runStatus, 0, 16);
+    }
+    case ProtocolID::Tx_Att: {
+        const auto &a = f.txAtt;
+        return QStringLiteral("横滚 %1°  俯仰 %2°  航向 %3°  航迹 %4°")
+            .arg(a.roll, 0, 'f', 2).arg(a.pitch, 0, 'f', 2)
+            .arg(a.yaw, 0, 'f', 2).arg(a.track, 0, 'f', 2);
+    }
+    case ProtocolID::Tx_Gyro: {
+        const auto &g = f.txGyro;
+        return QStringLiteral("X %1  Y %2  Z %3  °/s")
+            .arg(g.gyro[0], 0, 'f', 3).arg(g.gyro[1], 0, 'f', 3).arg(g.gyro[2], 0, 'f', 3);
+    }
+    case ProtocolID::Tx_Accel: {
+        const auto &a = f.txAccel;
+        return QStringLiteral("X %1  Y %2  Z %3  g  状态 0x%4")
+            .arg(a.accel[0], 0, 'f', 3).arg(a.accel[1], 0, 'f', 3).arg(a.accel[2], 0, 'f', 3)
+            .arg(a.status, 4, 16, QLatin1Char('0'));
+    }
+    case ProtocolID::Tx_Sec: {
+        const auto &s = f.txSec;
+        return QStringLiteral("周内秒 %1 ms  安装偏差 %2  方向 %3")
+            .arg(s.weekMs).arg(s.antBiasRaw).arg(txVelDirText(s.velDirection));
+    }
+    case ProtocolID::Tx_Pos: {
+        const auto &p = f.txPos;
+        return QStringLiteral("纬度 %1  经度 %2")
+            .arg(p.lat, 0, 'f', 7).arg(p.lon, 0, 'f', 7);
+    }
+    case ProtocolID::Tx_Height: {
+        const auto &h = f.txHeight;
+        return QStringLiteral("椭球高 %1 m  周内秒 %2 ms")
+            .arg(h.height, 0, 'f', 3).arg(h.weekMs);
+    }
+    case ProtocolID::Tx_Vel: {
+        const auto &v = f.txVel;
+        return QStringLiteral("北 %1  东 %2  地 %3  地速 %4  m/s")
+            .arg(v.vn, 0, 'f', 3).arg(v.ve, 0, 'f', 3)
+            .arg(v.vd, 0, 'f', 3).arg(v.gspeed, 0, 'f', 3);
+    }
+    default:
+        return QString();
     }
 }
 
@@ -62,8 +168,10 @@ constexpr int kMaxRxRows = 2000;
 
 CanPanel::CanPanel(QWidget *parent)
     : QWidget(parent)
+    , m_decoder(std::make_unique<CanRealtimeDecoder>())
 {
     buildUi();
+    loadQuickCommands();
     startWorker();
 
     // 周期发送定时器（UI 线程触发，经队列投递到工作线程）
@@ -75,10 +183,10 @@ CanPanel::CanPanel(QWidget *parent)
     connect(m_rateTimer, &QTimer::timeout, this, &CanPanel::updateRate);
     m_rateTimer->start(1000);
 
-    // 解析结果表刷新（100ms，避免逐帧刷新表格拖慢 UI）
-    m_parseTimer = new QTimer(this);
-    connect(m_parseTimer, &QTimer::timeout, this, &CanPanel::refreshParsedTable);
-    m_parseTimer->start(100);
+    // 解析/界面刷新默认 10Hz（勾选「原始采样率」时按每帧实时刷新）
+    m_refreshTimer = new QTimer(this);
+    connect(m_refreshTimer, &QTimer::timeout, this, &CanPanel::flushPendingRows);
+    m_refreshTimer->start(100);
 }
 
 CanPanel::~CanPanel()
@@ -101,6 +209,8 @@ void CanPanel::buildUi()
     m_channelCombo = new QComboBox;
     m_channelCombo->setMinimumWidth(150);
     m_baudCombo = new QComboBox;
+    m_fdCheck = new QCheckBox(QStringLiteral("CANFD"));
+    m_fdBaudCombo = new QComboBox;
     m_refreshBtn = new QPushButton(QStringLiteral("刷新"));
     m_connectBtn = new QPushButton(QStringLiteral("连接"));
     m_statusLabel = new QLabel(QStringLiteral("未连接"));
@@ -109,6 +219,8 @@ void CanPanel::buildUi()
     connLay->addWidget(m_channelCombo);
     connLay->addWidget(new QLabel(QStringLiteral("波特率:")));
     connLay->addWidget(m_baudCombo);
+    connLay->addWidget(m_fdCheck);
+    connLay->addWidget(m_fdBaudCombo);
     connLay->addWidget(m_refreshBtn);
     connLay->addWidget(m_connectBtn);
     connLay->addWidget(m_statusLabel);
@@ -121,11 +233,15 @@ void CanPanel::buildUi()
     // 波特率列表（固定表）；通道列表由 refreshChannelList() 真实探测填充
     for (const auto &bd : PcanConnection::availableBaudrates())
         m_baudCombo->addItem(bd.name, bd.code);
+    for (const auto &fd : PcanConnection::availableFdBaudrates())
+        m_fdBaudCombo->addItem(fd.name, fd.bitrate);
+    m_fdBaudCombo->setVisible(false);
     refreshChannelList();
 
     // ── 发送 ──
     auto *txGroup = new QGroupBox(QStringLiteral("发送"), this);
-    auto *txLay = new QHBoxLayout(txGroup);
+    auto *txRoot = new QVBoxLayout(txGroup);
+    auto *txLay = new QHBoxLayout;
 
     m_txIdEdit = new QLineEdit;
     m_txIdEdit->setMaximumWidth(110);
@@ -151,10 +267,31 @@ void CanPanel::buildUi()
     txLay->addWidget(m_periodicCheck);
     txLay->addWidget(m_periodSpin);
     txLay->addWidget(m_sendBtn);
+    txRoot->addLayout(txLay);
+
+    // 快捷指令：常用发送帧可保存到本地，选中即回填
+    auto *quickLay = new QHBoxLayout;
+    m_quickCombo = new QComboBox;
+    m_quickCombo->setMinimumWidth(320);
+    m_quickSaveBtn = new QPushButton(QStringLiteral("保存快捷指令"));
+    m_quickDelBtn  = new QPushButton(QStringLiteral("删除快捷指令"));
+    quickLay->addWidget(new QLabel(QStringLiteral("快捷指令:")));
+    quickLay->addWidget(m_quickCombo, 1);
+    quickLay->addWidget(m_quickSaveBtn);
+    quickLay->addWidget(m_quickDelBtn);
+    txRoot->addLayout(quickLay);
     root->addWidget(txGroup);
 
-    // ── 接收 ──
-    auto *rxGroup = new QGroupBox(QStringLiteral("接收"), this);
+    connect(m_fdCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        m_baudCombo->setVisible(!checked);
+        m_fdBaudCombo->setVisible(checked);
+        m_txDataEdit->setPlaceholderText(checked
+            ? QStringLiteral("最多 64 字节（CANFD），如 01 02 03 04")
+            : QStringLiteral("最多 8 字节，如 01 02 03 04"));
+    });
+
+    // ── 接收 / 实时解析（同一个容器：左接收，右解析结果）──
+    auto *rxGroup = new QGroupBox(QStringLiteral("接收 / 实时解析"), this);
     auto *rxLay = new QVBoxLayout(rxGroup);
 
     auto *rxBar = new QHBoxLayout;
@@ -165,6 +302,11 @@ void CanPanel::buildUi()
     m_saveBtn = new QPushButton(QStringLiteral("保存"));
     m_countLabel = new QLabel(QStringLiteral("总计: 0"));
     m_rateLabel = new QLabel(QStringLiteral("速率: 0 帧/s"));
+    m_parseCheck = new QCheckBox(QStringLiteral("启用解析"));
+    m_parseCheck->setChecked(true);
+    m_rawRateCheck = new QCheckBox(QStringLiteral("原始采样率"));
+    m_rawRateCheck->setToolTip(QStringLiteral("默认按 10Hz 刷新，勾选后按每帧原始采样率刷新"));
+    m_parseCountLabel = new QLabel(QStringLiteral("已解析: 0 帧"));
     rxBar->addWidget(m_pauseCheck);
     rxBar->addWidget(m_scrollCheck);
     rxBar->addWidget(m_clearBtn);
@@ -172,63 +314,29 @@ void CanPanel::buildUi()
     rxBar->addSpacing(16);
     rxBar->addWidget(m_countLabel);
     rxBar->addWidget(m_rateLabel);
+    rxBar->addSpacing(16);
+    rxBar->addWidget(m_parseCheck);
+    rxBar->addWidget(m_rawRateCheck);
+    rxBar->addWidget(m_parseCountLabel);
     rxBar->addStretch();
     rxLay->addLayout(rxBar);
 
-    m_rxTable = new QTableWidget(0, 5);
+    m_rxTable = new QTableWidget(0, 6);
     m_rxTable->setHorizontalHeaderLabels(
-        {QStringLiteral("时间(s)"), QStringLiteral("ID"),
+        {QStringLiteral("数据频率(Hz)"), QStringLiteral("ID"),
          QStringLiteral("类型"), QStringLiteral("长度"),
-         QStringLiteral("数据")});
+         QStringLiteral("数据"), QStringLiteral("解析结果")});
     m_rxTable->verticalHeader()->setVisible(false);
     m_rxTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_rxTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_rxTable->horizontalHeader()->setStretchLastSection(true);
-    m_rxTable->setColumnWidth(0, 110);
+    m_rxTable->setColumnWidth(0, 100);
     m_rxTable->setColumnWidth(1, 110);
-    m_rxTable->setColumnWidth(2, 70);
+    m_rxTable->setColumnWidth(2, 90);
     m_rxTable->setColumnWidth(3, 60);
+    m_rxTable->setColumnWidth(4, 240);
     rxLay->addWidget(m_rxTable);
     root->addWidget(rxGroup, 1);
-
-    // ── 实时解析（同星/原极 CAN，末字节=设备地址）──
-    auto *parseGroup = new QGroupBox(QStringLiteral("实时解析（同星/原极 CAN）"), this);
-    auto *parseLay = new QVBoxLayout(parseGroup);
-
-    auto *parseBar = new QHBoxLayout;
-    m_parseCheck = new QCheckBox(QStringLiteral("启用解析"));
-    m_parseCheck->setChecked(true);
-    m_parseCountLabel = new QLabel(QStringLiteral("已解析: 0 帧"));
-    parseBar->addWidget(m_parseCheck);
-    parseBar->addSpacing(16);
-    parseBar->addWidget(m_parseCountLabel);
-    parseBar->addStretch();
-    parseLay->addLayout(parseBar);
-
-    m_parseTable = new QTableWidget(kParseRows, 4);
-    m_parseTable->setHorizontalHeaderLabels(
-        {QStringLiteral("类型"), QStringLiteral("帧ID(设备地址)"),
-         QStringLiteral("解析值"), QStringLiteral("帧数")});
-    m_parseTable->verticalHeader()->setVisible(false);
-    m_parseTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_parseTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_parseTable->horizontalHeader()->setStretchLastSection(true);
-    m_parseTable->setColumnWidth(0, 90);
-    m_parseTable->setColumnWidth(1, 190);
-    m_parseTable->setColumnWidth(2, 520);
-    const QStringList rowNames = {
-        QStringLiteral("姿态"), QStringLiteral("陀螺"), QStringLiteral("加表"),
-        QStringLiteral("周内秒"), QStringLiteral("经纬度"),
-        QStringLiteral("高程"), QStringLiteral("速度")};
-    for (int r = 0; r < kParseRows; ++r) {
-        m_parseTable->setItem(r, 0, new QTableWidgetItem(rowNames.at(r)));
-        m_parseTable->setItem(r, 1, new QTableWidgetItem(QStringLiteral("-")));
-        m_parseTable->setItem(r, 2, new QTableWidgetItem(QStringLiteral("-")));
-        m_parseTable->setItem(r, 3, new QTableWidgetItem(QStringLiteral("0")));
-    }
-    m_parseTable->setMinimumHeight(190);
-    parseLay->addWidget(m_parseTable);
-    root->addWidget(parseGroup);
 
     // ── 日志 ──
     auto *logGroup = new QGroupBox(QStringLiteral("日志"), this);
@@ -250,6 +358,20 @@ void CanPanel::buildUi()
     });
     connect(m_clearBtn, &QPushButton::clicked, this, &CanPanel::onClearRx);
     connect(m_saveBtn,  &QPushButton::clicked, this, &CanPanel::onSaveClicked);
+    connect(m_rawRateCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        if (checked)
+            flushPendingRows();
+    });
+    connect(m_pauseCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        if (checked)
+            m_pendingRows.clear();
+    });
+    connect(m_quickCombo, QOverload<int>::of(&QComboBox::activated),
+            this, &CanPanel::applyQuickCommand);
+    connect(m_quickSaveBtn, &QPushButton::clicked,
+            this, &CanPanel::saveCurrentQuickCommand);
+    connect(m_quickDelBtn, &QPushButton::clicked,
+            this, &CanPanel::deleteCurrentQuickCommand);
 }
 
 void CanPanel::startWorker()
@@ -339,13 +461,20 @@ void CanPanel::onConnectClicked()
         emit requestClose();
         return;
     }
-    if (m_channelCombo->currentIndex() < 0 || m_baudCombo->currentIndex() < 0) {
+    const bool canFd = m_fdCheck->isChecked();
+    QComboBox *rateCombo = canFd ? m_fdBaudCombo : m_baudCombo;
+    if (m_channelCombo->currentIndex() < 0 || rateCombo->currentIndex() < 0) {
         appendLog(QStringLiteral("请先选择通道与波特率"));
+        return;
+    }
+    if (canFd && !PcanConnection::isFdSupported()) {
+        appendLog(QStringLiteral("当前 PCAN 驱动不支持 CANFD（缺少 CAN_InitializeFD 等接口）"));
         return;
     }
     const int ch = m_channelCombo->currentData().toInt();
     const int bd = m_baudCombo->currentData().toInt();
-    emit requestOpen(ch, bd);
+    const QString fdRate = m_fdBaudCombo->currentData().toString();
+    emit requestOpen(ch, bd, canFd, fdRate);
 }
 
 bool CanPanel::parseTxId(quint32 *id) const
@@ -373,7 +502,8 @@ bool CanPanel::parseTxData(QByteArray *data) const
     }
     if (compact.size() % 2 != 0)
         return false;
-    if (compact.size() > 16)   // 8 字节
+    const int maxBytes = m_fdCheck->isChecked() ? 64 : 8;
+    if (compact.size() > maxBytes * 2)
         return false;
 
     QByteArray out;
@@ -402,7 +532,9 @@ void CanPanel::onSendClicked()
     }
     QByteArray data;
     if (!parseTxData(&data)) {
-        appendLog(QStringLiteral("数据非法（十六进制、最多 8 字节）"));
+        appendLog(m_fdCheck->isChecked()
+            ? QStringLiteral("数据非法（十六进制、最多 64 字节）")
+            : QStringLiteral("数据非法（十六进制、最多 8 字节）"));
         return;
     }
     emit requestSend(id, data, m_txTypeCombo->currentData().toBool());
@@ -455,6 +587,8 @@ void CanPanel::setConnectedState(bool connected)
     m_connectBtn->setText(connected ? QStringLiteral("断开") : QStringLiteral("连接"));
     m_channelCombo->setEnabled(!connected);
     m_baudCombo->setEnabled(!connected);
+    m_fdCheck->setEnabled(!connected);
+    m_fdBaudCombo->setEnabled(!connected);
     m_refreshBtn->setEnabled(!connected);
     m_statusLabel->setText(connected ? QStringLiteral("已连接") : QStringLiteral("未连接"));
     m_statusLabel->setStyleSheet(connected
@@ -467,7 +601,8 @@ void CanPanel::setConnectedState(bool connected)
 void CanPanel::onFrameReceived(quint32 id, const QByteArray &data,
                                quint8 msgType, quint64 timestampUs)
 {
-    handleParsedFrame(id, data, timestampUs);
+    quint64 rowKey = 0;
+    const QString parsedText = handleParsedFrame(id, data, timestampUs, &rowKey);
 
     // 录制原始帧：与界面暂停刷新无关，暂停时仍持续写入文件
     if (m_saving)
@@ -475,159 +610,144 @@ void CanPanel::onFrameReceived(quint32 id, const QByteArray &data,
 
     if (m_pauseCheck->isChecked())
         return;
-    appendRxRow(id, data, msgType, timestampUs);
 
     ++m_rxCount;
+    if (m_rawRateCheck->isChecked()) {
+        appendRxRow(rowKey, id, data, msgType, timestampUs, parsedText);
+        m_countLabel->setText(QStringLiteral("总计: %1").arg(m_rxCount));
+        updateParsedLabel();
+    } else {
+        PendingRow row;
+        row.rowKey = rowKey;
+        row.id = id;
+        row.data = data;
+        row.msgType = msgType;
+        row.timestampUs = timestampUs;
+        row.parsedText = parsedText;
+        m_pendingRows.append(row);
+    }
+}
+
+void CanPanel::flushPendingRows()
+{
+    if (m_pauseCheck->isChecked()) {
+        m_pendingRows.clear();
+        return;
+    }
+    if (m_pendingRows.isEmpty())
+        return;
+
+    const QList<PendingRow> rows = m_pendingRows;
+    m_pendingRows.clear();
+    for (const PendingRow &r : rows)
+        appendRxRow(r.rowKey, r.id, r.data, r.msgType, r.timestampUs, r.parsedText);
+
     m_countLabel->setText(QStringLiteral("总计: %1").arg(m_rxCount));
+    updateParsedLabel();
 }
 
-// 实时解析一帧：按扩展帧 ID 末字节判定协议 → 解码 → 存入对应行的最新值
-void CanPanel::handleParsedFrame(quint32 id, const QByteArray &data, quint64 timestampUs)
+void CanPanel::updateParsedLabel()
 {
-    Q_UNUSED(timestampUs);
-    if (!m_parseCheck->isChecked())
-        return;
-    if (data.size() < 8)
-        return;
-
-    const ProtocolID pid = TxCanParser::classifyByCanId(id);
-    if (pid == ProtocolID::Unknown) {
-        ++m_unknownCount;
-        return;
-    }
-    const int row = rowForProtocol(pid);
-    if (row < 0)
-        return;
-
-    uint8_t d[8];
-    for (int i = 0; i < 8; ++i)
-        d[i] = static_cast<uint8_t>(data.at(i));
-
-    ParsedFrame f;
-    std::memset(&f, 0, sizeof(f));
-    f.protocol      = pid;
-    f.frameId       = static_cast<uint16_t>(id & 0xFFFFu);
-    f.payloadLength = 8;
-    f.crcOk         = true;
-    if (!TxCanParser::decodeFrame(pid, d, 0.0, f))
-        return;
-
-    QStringList v;
-    switch (pid) {
-    case ProtocolID::Tx_Att: {
-        const auto &a = f.txAtt;
-        v << QStringLiteral("横滚 %1°   俯仰 %2°   航向 %3°   航迹 %4°")
-                 .arg(a.roll, 0, 'f', 2).arg(a.pitch, 0, 'f', 2)
-                 .arg(a.yaw, 0, 'f', 2).arg(a.track, 0, 'f', 2);
-        break;
-    }
-    case ProtocolID::Tx_Gyro: {
-        const auto &g = f.txGyro;
-        v << QStringLiteral("X %1   Y %2   Z %3  (°/s)")
-                 .arg(g.gyro[0], 0, 'f', 3).arg(g.gyro[1], 0, 'f', 3)
-                 .arg(g.gyro[2], 0, 'f', 3);
-        break;
-    }
-    case ProtocolID::Tx_Accel: {
-        const auto &a = f.txAccel;
-        const QString st = QString::number(a.status, 16).toUpper()
-                               .rightJustified(4, QLatin1Char('0'));
-        v << QStringLiteral("X %1   Y %2   Z %3  (g)   状态 0x%4")
-                 .arg(a.accel[0], 0, 'f', 3).arg(a.accel[1], 0, 'f', 3)
-                 .arg(a.accel[2], 0, 'f', 3).arg(st);
-        break;
-    }
-    case ProtocolID::Tx_Sec: {
-        const auto &s = f.txSec;
-        v << QStringLiteral("周内秒 %1 ms   安装偏差 %2   方向 %3")
-                 .arg(s.weekMs).arg(s.antBiasRaw)
-                 .arg(txVelDirText(s.velDirection));
-        break;
-    }
-    case ProtocolID::Tx_Pos: {
-        const auto &p = f.txPos;
-        v << QStringLiteral("纬度 %1   经度 %2")
-                 .arg(p.lat, 0, 'f', 7).arg(p.lon, 0, 'f', 7);
-        break;
-    }
-    case ProtocolID::Tx_Height: {
-        const auto &h = f.txHeight;
-        v << QStringLiteral("椭球高 %1 m   周内秒 %2 ms")
-                 .arg(h.height, 0, 'f', 3).arg(h.weekMs);
-        break;
-    }
-    case ProtocolID::Tx_Vel: {
-        const auto &vv = f.txVel;
-        v << QStringLiteral("北 %1   东 %2   地 %3   地速 %4  (m/s)")
-                 .arg(vv.vn, 0, 'f', 3).arg(vv.ve, 0, 'f', 3)
-                 .arg(vv.vd, 0, 'f', 3).arg(vv.gspeed, 0, 'f', 3);
-        break;
-    }
-    default:
-        return;
-    }
-
-    m_parsedId[row]     = id;
-    m_parsedValues[row] = v;
-    m_parsedValid[row]  = true;
-    ++m_parsedN[row];
-    ++m_parsedCount;
-}
-
-// 100ms 定时刷新解析表（只刷新数值，不重建行）
-void CanPanel::refreshParsedTable()
-{
-    for (int r = 0; r < kParseRows; ++r) {
-        if (!m_parsedValid[r])
-            continue;
-        const uint8_t addr = static_cast<uint8_t>(m_parsedId[r] & 0xFFu);
-        const QString idText = QStringLiteral("0x%1（设备 0x%2）")
-            .arg(QString::number(m_parsedId[r], 16).toUpper()
-                     .rightJustified(8, QLatin1Char('0')))
-            .arg(QString::number(addr, 16).toUpper()
-                     .rightJustified(2, QLatin1Char('0')));
-        m_parseTable->item(r, 1)->setText(idText);
-        m_parseTable->item(r, 2)->setText(m_parsedValues[r].join(QStringLiteral("  ")));
-        m_parseTable->item(r, 3)->setText(QString::number(m_parsedN[r]));
-    }
     m_parseCountLabel->setText(
         QStringLiteral("已解析: %1 帧（未识别 %2）")
             .arg(m_parsedCount).arg(m_unknownCount));
 }
 
-void CanPanel::appendRxRow(quint32 id, const QByteArray &data,
-                           quint8 msgType, quint64 timestampUs)
+// 实时解析一帧：走统一 CAN 协议解码（忽略设备地址、按报文类型分发、多帧自动组包）
+QString CanPanel::handleParsedFrame(quint32 id, const QByteArray &data, quint64 timestampUs,
+                                    quint64 *rowKey)
+{
+    // 行键：已识别的按报文类型聚合，未识别的按 CAN ID 聚合，保证同类只占一行
+    const uint8_t packetIdx = data.isEmpty() ? 0 : static_cast<uint8_t>(data.at(0));
+    const ProtocolID cls = CanRealtimeDecoder::classifyCanId(id, packetIdx);
+    *rowKey = (cls != ProtocolID::Unknown)
+                  ? (0x100000000ULL | static_cast<quint16>(cls))
+                  : (0x200000000ULL | id);
+
+    if (!m_parseCheck->isChecked())
+        return QStringLiteral("-");
+    if (data.size() < 8)
+        return QStringLiteral("-");
+
+    const QList<ParsedFrame> frames = m_decoder->feed(id, data, double(timestampUs) / 1e6);
+    if (frames.isEmpty()) {
+        if (cls == ProtocolID::Unknown)
+            ++m_unknownCount;
+        return QStringLiteral("-");
+    }
+
+    QStringList texts;
+    for (const ParsedFrame &f : frames) {
+        const QString text = formatParsedDisplay(f);
+        if (!text.isEmpty())
+            texts << text;
+        ++m_parsedCount;
+    }
+    return texts.isEmpty() ? QStringLiteral("-") : texts.join(QStringLiteral("  |  "));
+}
+
+void CanPanel::appendRxRow(quint64 rowKey, quint32 id, const QByteArray &data,
+                           quint8 msgType, quint64 timestampUs, const QString &parsedText)
 {
     if (m_firstTs == 0)
         m_firstTs = timestampUs;
-    const double t = (timestampUs >= m_firstTs)
-                         ? double(timestampUs - m_firstTs) / 1e6
-                         : 0.0;
+    // 用同 ID 相邻两帧时间差换算数据频率
+    double freq = -1.0;
+    auto it = m_lastIdTs.find(id);
+    if (it != m_lastIdTs.end() && timestampUs > it.value())
+        freq = 1e6 / double(timestampUs - it.value());
+    m_lastIdTs.insert(id, timestampUs);
 
     QString hex;
     for (int i = 0; i < data.size(); ++i) {
         if (i) hex += QLatin1Char(' ');
         hex += QStringLiteral("%1").arg(quint8(data.at(i)), 2, 16, QLatin1Char('0')).toUpper();
     }
-    QString type = (msgType & 0x02) ? QStringLiteral("扩展") : QStringLiteral("标准");
+    QString type = (msgType & 0x04) ? QStringLiteral("FD ") : QString();
+    type += (msgType & 0x02) ? QStringLiteral("扩展") : QStringLiteral("标准");
     if (msgType & 0x01)
         type += QStringLiteral(" RTR");
     const QString idText = (msgType & 0x02)
         ? QStringLiteral("0x") + QString::number(id, 16).toUpper().rightJustified(8, QLatin1Char('0'))
         : QStringLiteral("0x") + QString::number(id, 16).toUpper().rightJustified(3, QLatin1Char('0'));
 
+    const QString freqText = freq >= 0.0 ? QString::number(freq, 'f', 1) : QStringLiteral("-");
+    const QString lenText = QString::number(data.size());
+
+    // 同类报文只保留一行，收到新帧就地更新，不再追加重复行
+    auto rowIt = m_rowByKey.constFind(rowKey);
+    if (rowIt != m_rowByKey.constEnd()) {
+        const int row = rowIt.value();
+        m_rxTable->item(row, 0)->setText(freqText);
+        m_rxTable->item(row, 1)->setText(idText);
+        m_rxTable->item(row, 2)->setText(type);
+        m_rxTable->item(row, 3)->setText(lenText);
+        m_rxTable->item(row, 4)->setText(hex);
+        if (parsedText != QStringLiteral("-"))
+            m_rxTable->item(row, 5)->setText(parsedText);
+        return;
+    }
+
     // 超限丢弃最旧行，避免长时间运行内存膨胀
-    if (m_rxTable->rowCount() >= kMaxRxRows)
+    if (m_rxTable->rowCount() >= kMaxRxRows) {
         m_rxTable->removeRow(0);
+        m_rowByKey.clear();
+        for (int r = 0; r < m_rxTable->rowCount(); ++r) {
+            const QString keyText = m_rxTable->item(r, 1)->data(Qt::UserRole).toString();
+            m_rowByKey.insert(keyText.toULongLong(), r);
+        }
+    }
 
     const int row = m_rxTable->rowCount();
     m_rxTable->insertRow(row);
-    m_rxTable->setItem(row, 0, new QTableWidgetItem(QStringLiteral("%1").arg(t, 0, 'f', 6)));
+    m_rxTable->setItem(row, 0, new QTableWidgetItem(freqText));
     m_rxTable->setItem(row, 1, new QTableWidgetItem(idText));
+    m_rxTable->item(row, 1)->setData(Qt::UserRole, QString::number(rowKey));
     m_rxTable->setItem(row, 2, new QTableWidgetItem(type));
-    m_rxTable->setItem(row, 3, new QTableWidgetItem(QString::number(data.size())));
+    m_rxTable->setItem(row, 3, new QTableWidgetItem(lenText));
     m_rxTable->setItem(row, 4, new QTableWidgetItem(hex));
-
+    m_rxTable->setItem(row, 5, new QTableWidgetItem(parsedText));
+    m_rowByKey.insert(rowKey, row);
     if (m_scrollCheck->isChecked())
         m_rxTable->scrollToBottom();
 }
@@ -635,25 +755,21 @@ void CanPanel::appendRxRow(quint32 id, const QByteArray &data,
 void CanPanel::onClearRx()
 {
     m_rxTable->setRowCount(0);
+    m_rowByKey.clear();
+    m_pendingRows.clear();
     m_rxCount = 0;
     m_lastRate = 0;
     m_firstTs = 0;
+    m_lastIdTs.clear();
     m_countLabel->setText(QStringLiteral("总计: 0"));
     m_rateLabel->setText(QStringLiteral("速率: 0 帧/s"));
 
-    // 解析结果一并清空
+    // 解析状态一并清空
+    if (m_decoder)
+        m_decoder->reset();
     m_parsedCount = 0;
     m_unknownCount = 0;
-    for (int r = 0; r < kParseRows; ++r) {
-        m_parsedValid[r] = false;
-        m_parsedId[r] = 0;
-        m_parsedN[r] = 0;
-        m_parsedValues[r].clear();
-        m_parseTable->item(r, 1)->setText(QStringLiteral("-"));
-        m_parseTable->item(r, 2)->setText(QStringLiteral("-"));
-        m_parseTable->item(r, 3)->setText(QStringLiteral("0"));
-    }
-    m_parseCountLabel->setText(QStringLiteral("已解析: 0 帧"));
+    updateParsedLabel();
 }
 
 // 保存原始 CAN 帧：点击开始录制（选文件），再次点击停止并关闭
@@ -713,7 +829,8 @@ void CanPanel::writeSaveFrame(quint32 id, const QByteArray &data,
         if (i) hex += QLatin1Char(' ');
         hex += QStringLiteral("%1").arg(quint8(data.at(i)), 2, 16, QLatin1Char('0')).toUpper();
     }
-    QString type = (msgType & 0x02) ? QStringLiteral("扩展") : QStringLiteral("标准");
+    QString type = (msgType & 0x04) ? QStringLiteral("FD ") : QString();
+    type += (msgType & 0x02) ? QStringLiteral("扩展") : QStringLiteral("标准");
     if (msgType & 0x01)
         type += QStringLiteral(" RTR");
     const QString idText = (msgType & 0x02)
@@ -728,11 +845,111 @@ void CanPanel::writeSaveFrame(quint32 id, const QByteArray &data,
     ++m_saveFrames;
 }
 
+void CanPanel::loadQuickCommands()
+{
+    QSettings s(quickStorePath(), QSettings::IniFormat);
+    m_quickCommands = s.value(QStringLiteral("quick/commands")).toStringList();
+    m_quickCombo->clear();
+    for (const QString &entry : m_quickCommands) {
+        if (entry.split(QLatin1Char('|')).size() < 3)
+            continue;
+        m_quickCombo->addItem(quickLabel(entry), entry);
+    }
+}
+
+void CanPanel::saveQuickCommands()
+{
+    QSettings s(quickStorePath(), QSettings::IniFormat);
+    s.setValue(QStringLiteral("quick/commands"), m_quickCommands);
+    s.sync();
+}
+
+void CanPanel::appendQuickCommand(const QString &idText, bool ext, const QString &dataText,
+                                  const QString &note)
+{
+    const QString base = idText + QLatin1Char('|') + (ext ? QStringLiteral("1") : QStringLiteral("0"))
+                       + QLatin1Char('|') + dataText;
+    const QString entry = base + QLatin1Char('|') + note.trimmed();
+    for (const QString &e : m_quickCommands) {
+        const QStringList ep = e.split(QLatin1Char('|'));
+        if (ep.size() >= 3 && ep.at(0) == idText
+            && ep.at(1) == (ext ? QStringLiteral("1") : QStringLiteral("0"))
+            && ep.at(2) == dataText) {
+            appendLog(QStringLiteral("快捷指令已存在：%1").arg(quickLabel(e)));
+            return;
+        }
+    }
+    m_quickCommands.append(entry);
+    saveQuickCommands();
+    m_quickCombo->addItem(quickLabel(entry), entry);
+    m_quickCombo->setCurrentIndex(m_quickCombo->count() - 1);
+    appendLog(QStringLiteral("已保存快捷指令：%1").arg(quickLabel(entry)));
+}
+
+void CanPanel::applyQuickCommand(int index)
+{
+    if (index < 0)
+        return;
+    const QString entry = m_quickCombo->itemData(index).toString();
+    const QStringList p = entry.split(QLatin1Char('|'));
+    if (p.size() < 3)
+        return;
+    m_txIdEdit->setText(p.at(0));
+    m_txTypeCombo->setCurrentIndex(p.at(1) == QStringLiteral("1") ? 0 : 1);
+    m_txDataEdit->setText(p.at(2));
+    appendLog(QStringLiteral("已载入快捷指令：%1").arg(quickLabel(entry)));
+}
+
+void CanPanel::saveCurrentQuickCommand()
+{
+    quint32 id = 0;
+    if (!parseTxId(&id)) {
+        appendLog(QStringLiteral("ID 非法，无法保存快捷指令"));
+        return;
+    }
+    QByteArray data;
+    if (!parseTxData(&data)) {
+        appendLog(QStringLiteral("数据非法，无法保存快捷指令"));
+        return;
+    }
+    const bool ext = m_txTypeCombo->currentData().toBool();
+    const QString idText = QStringLiteral("0x") + QString::number(id, 16).toUpper();
+    QString dataText;
+    for (int i = 0; i < data.size(); ++i) {
+        if (i) dataText += QLatin1Char(' ');
+        dataText += QStringLiteral("%1").arg(quint8(data.at(i)), 2, 16, QLatin1Char('0')).toUpper();
+    }
+
+    // 备注可选：留空则只保存 ID/类型/数据
+    bool ok = false;
+    const QString note = QInputDialog::getText(
+        this, QStringLiteral("快捷指令备注"),
+        QStringLiteral("备注（可留空）："), QLineEdit::Normal,
+        QString(), &ok).trimmed();
+    if (!ok)
+        return;
+
+    appendQuickCommand(idText, ext, dataText, note);
+}
+
+void CanPanel::deleteCurrentQuickCommand()
+{
+    const int index = m_quickCombo->currentIndex();
+    if (index < 0)
+        return;
+    const QString entry = m_quickCombo->itemData(index).toString();
+    m_quickCommands.removeAll(entry);
+    saveQuickCommands();
+    m_quickCombo->removeItem(index);
+    appendLog(QStringLiteral("已删除快捷指令：%1").arg(quickLabel(entry)));
+}
+
 void CanPanel::updateRate()
 {
     const quint64 delta = m_rxCount - m_lastRate;
     m_lastRate = m_rxCount;
     m_rateLabel->setText(QStringLiteral("速率: %1 帧/s").arg(delta));
+    m_countLabel->setText(QStringLiteral("总计: %1").arg(m_rxCount));
 }
 
 void CanPanel::onLog(const QString &msg)

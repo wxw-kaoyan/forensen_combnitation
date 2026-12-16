@@ -15,7 +15,7 @@ class QThread;
 
 // ════════════════════════════════════════════════════════════════
 //  OtaPanel — 「OTA升级」面板
-//  链路：串口（已实现）/ CAN（预留骨架，协议待定）
+//  链路：串口 / CAN（原极 55 AA 协议帧，CAN ID 0x64，8 字节/帧分片）
 //  自动/手动进 BL；固件选择、进度、日志；可单独读取设备版本。
 // ════════════════════════════════════════════════════════════════
 class OtaPanel : public QWidget
@@ -49,12 +49,15 @@ private:
     QComboBox   *m_portCombo   = nullptr;
     QComboBox   *m_baudCombo   = nullptr;
 
-    // CAN 行（预留）
+    // CAN / CANFD 行
     QWidget     *m_canBox      = nullptr;
     QComboBox   *m_canChannelCombo = nullptr;
     QComboBox   *m_canBaudCombo    = nullptr;
+    QComboBox   *m_canFdBaudCombo  = nullptr;
     QLineEdit   *m_canTxIdEdit = nullptr;
     QLineEdit   *m_canRxIdEdit = nullptr;
+    QCheckBox   *m_canExtCheck = nullptr;
+    QCheckBox   *m_canFdScanCheck = nullptr;
     QLabel      *m_canHint     = nullptr;
 
     // 固件

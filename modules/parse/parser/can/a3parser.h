@@ -34,8 +34,8 @@
 class A3Parser : public ParserBase
 {
 public:
-    QString buttonLabel() const override { return QStringLiteral("A3协议解析"); }
-    QString category() const override { return QStringLiteral("CAN RTK"); }
+    QString buttonLabel() const override { return QStringLiteral("CAN协议"); }
+    QString category() const override { return QStringLiteral("CAN协议"); }
     ProtocolID protocolId() const override { return ProtocolID::A3_Imu; }
 
     QList<ParsedFrame> parse(const QByteArray &rawData) override
@@ -121,15 +121,6 @@ public:
             .arg(d.crc, 0, 16);
     }
 
-private:
-    static int hexVal(char c)
-    {
-        if (c >= '0' && c <= '9') return c - '0';
-        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-        return -1;
-    }
-
     static A3ImuData decodeA3(const uint8_t data[64])
     {
         A3ImuData d;
@@ -169,6 +160,15 @@ private:
         for (int i = 0; i < 10; ++i) d.flags[i] = data[50 + i];
         d.crc         = u32(data + 60);
         return d;
+    }
+
+private:
+    static int hexVal(char c)
+    {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
     }
 };
 
