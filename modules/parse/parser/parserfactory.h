@@ -34,6 +34,7 @@ public:
         // 串口/厂商专有协议
         result.append(new NovatelBestPosParser);
         result.append(new NovatelPsrVelParser);
+        result.append(new NovatelBestXyzParser);
         result.append(new EpsonParser);
         result.append(new AhrsAa5Parser);
         result.append(new Im19MemsParser);

@@ -17,7 +17,8 @@ StreamFramer::FramingMode StreamFramer::modeForProtocol(ProtocolID pid)
     case ProtocolID::Epson_Imu:        return FramingMode::Epson;
     case ProtocolID::Ahrs_Aa5:         return FramingMode::AhrsAa5;
     case ProtocolID::Novatel_BestPos:
-    case ProtocolID::Novatel_PsrVel:   return FramingMode::Novatel;
+    case ProtocolID::Novatel_PsrVel:
+    case ProtocolID::Novatel_BestXYZ:   return FramingMode::Novatel;
     case ProtocolID::Im19_Mems:
     case ProtocolID::Im19_Gnss:
     case ProtocolID::Im19_Navi:
@@ -97,33 +98,48 @@ QList<ParsedFrame> StreamFramer::feedAa55(const QByteArray &data, bool skipCrc)
             continue;
         }
 
-        // CRC32 校验（覆盖帧头 + payload，与 FrameParser::parseAll 一致）
-        // 离线解析默认跳过校验（crcCheckBox 默认不勾），实时保持一致，避免
-        // 因 CRC 算法/初值差异导致"离线能解析、实时一个帧都出不来"
-        // 帧尾为字节累加和的协议不适用 CRC32，跳过强校验。
+        // 校验：CRC32 或帧尾字节累加和（与 FrameParser::parseAll 一致）
+        // 帧尾为字节累加和的协议位宽不同：激光 0x0146 为 32 位累加和，
+        // 南方/中海达激光等为 8 位累加和，其余非累加和协议走 CRC32。
         bool crcOk = true;
         uint32_t crcExpected = 0;
         uint32_t crcReceived = 0;
-        if (!skipCrc && !usesSumChecksum(pid)) {
-            crcExpected = FrameParser::computeCrc32(p, kHeaderSize + payloadLen);
-            crcReceived =
-                static_cast<uint32_t>(p[total - 4]) |
-                (static_cast<uint32_t>(p[total - 3]) << 8) |
-                (static_cast<uint32_t>(p[total - 2]) << 16) |
-                (static_cast<uint32_t>(p[total - 1]) << 24);
-            crcOk = (crcReceived == crcExpected);
-            if (!crcOk) {
-                // 兼容：部分固件帧尾写 16 位字节累加和（高 16 位为 0）
-                const uint32_t sum = FrameParser::computeSum16(p, kHeaderSize + payloadLen);
-                if (crcReceived == sum) {
-                    crcOk = true;
-                    crcExpected = sum;
+        if (!skipCrc) {
+            if (pid == ProtocolID::Laser) {
+                // 激光 0x0146：32 位全字节累加和
+                crcReceived =
+                    static_cast<uint32_t>(p[total - 4]) |
+                    (static_cast<uint32_t>(p[total - 3]) << 8) |
+                    (static_cast<uint32_t>(p[total - 2]) << 16) |
+                    (static_cast<uint32_t>(p[total - 1]) << 24);
+                crcExpected = FrameParser::computeSum32(p, kHeaderSize + payloadLen);
+                crcOk = (crcReceived == crcExpected);
+                if (!crcOk) {
+                    ++m_crcRejected;
+                    m_buffer.remove(0, 1); // 坏帧：丢弃并逐字节重同步
+                    continue;
                 }
-            }
-            if (!crcOk) {
-                ++m_crcRejected;
-                m_buffer.remove(0, 1); // 坏帧：丢弃并逐字节重同步
-                continue;
+            } else if (!usesSumChecksum(pid)) {
+                crcExpected = FrameParser::computeCrc32(p, kHeaderSize + payloadLen);
+                crcReceived =
+                    static_cast<uint32_t>(p[total - 4]) |
+                    (static_cast<uint32_t>(p[total - 3]) << 8) |
+                    (static_cast<uint32_t>(p[total - 2]) << 16) |
+                    (static_cast<uint32_t>(p[total - 1]) << 24);
+                crcOk = (crcReceived == crcExpected);
+                if (!crcOk) {
+                    // 兼容：部分固件帧尾写 16 位字节累加和（高 16 位为 0）
+                    const uint32_t sum = FrameParser::computeSum16(p, kHeaderSize + payloadLen);
+                    if (crcReceived == sum) {
+                        crcOk = true;
+                        crcExpected = sum;
+                    }
+                }
+                if (!crcOk) {
+                    ++m_crcRejected;
+                    m_buffer.remove(0, 1); // 坏帧：丢弃并逐字节重同步
+                    continue;
+                }
             }
         }
 
@@ -266,7 +282,7 @@ QList<ParsedFrame> StreamFramer::feedNovatel(const QByteArray &data, bool skipCr
         ++m_found;
 
         const uint16_t msgId = novatel_detail::u16le(b + pos + 4);
-        if ((msgId == 42 && len >= 72) || (msgId == 100 && len >= 40)) {
+        if ((msgId == 42 && len >= 72) || (msgId == 100 && len >= 40) || (msgId == 241 && len >= 112)) {
             novatel_detail::RawFrame rf;
             rf.gpsWeek   = novatel_detail::u16le(b + pos + 14);
             rf.gpsWeekMs = novatel_detail::u32le(b + pos + 16);
@@ -281,9 +297,12 @@ QList<ParsedFrame> StreamFramer::feedNovatel(const QByteArray &data, bool skipCr
             if (msgId == 42) {
                 f.protocol = ProtocolID::Novatel_BestPos;
                 f.novatelBestPos = decodeNovatelBestPos(rf);
-            } else {
+            } else if (msgId == 100) {
                 f.protocol = ProtocolID::Novatel_PsrVel;
                 f.novatelPsrVel = decodeNovatelPsrVel(rf);
+            } else {  // 241 BESTXYZB
+                f.protocol = ProtocolID::Novatel_BestXYZ;
+                f.novatelBestXyz = decodeNovatelBestXyz(rf);
             }
             frames.append(f);
         }

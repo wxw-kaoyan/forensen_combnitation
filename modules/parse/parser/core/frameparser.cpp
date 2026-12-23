@@ -69,6 +69,18 @@ uint32_t FrameParser::computeSum16(const uint8_t *data, int len)
     return sum & 0xFFFFu;
 }
 
+// ==================== 累加和校验 (32-bit) ====================
+// 激光协议 0x0146 帧尾为 32 位字节累加和（覆盖 AA55 + ID + len + payload）。
+// 实测数据（11111.dat）49/49 帧均为该算法，CRC32 0/49。
+
+uint32_t FrameParser::computeSum32(const uint8_t *data, int len)
+{
+    uint32_t sum = 0;
+    for (int i = 0; i < len; ++i)
+        sum += data[i];
+    return sum;
+}
+
 // ==================== 帧查找 ====================
 
 int FrameParser::findNextFrame(const QByteArray &data, int startPos)
@@ -134,26 +146,38 @@ QList<ParsedFrame> FrameParser::parseAll(const QByteArray &data, bool skipCrc) c
             continue;
         }
 
-        // CRC 校验（帧尾为字节累加和的协议不适用 CRC32，跳过）
+        // 校验：CRC32 或帧尾字节累加和（不同协议位宽不同）
         uint32_t crcExpected = 0;
         uint32_t crcReceived = 0;
         bool crcOk = true;
-        if (!skipCrc && !usesSumChecksum(pid)) {
-            crcExpected = computeCrc32(p, static_cast<int>(kHeaderSize + payloadLen));
-            crcReceived = readU32LE(p + kHeaderSize + payloadLen);
-            crcOk = (crcReceived == crcExpected);
-            if (!crcOk) {
-                // 兼容：部分固件帧尾写 16 位字节累加和（高 16 位为 0）
-                const uint32_t sum = computeSum16(p, static_cast<int>(kHeaderSize + payloadLen));
-                if (crcReceived == sum) {
-                    crcOk = true;
-                    crcExpected = sum;
+        if (!skipCrc) {
+            if (pid == ProtocolID::Laser) {
+                // 激光 0x0146：32 位全字节累加和（AA55 + ID + len + payload）
+                crcReceived = readU32LE(p + kHeaderSize + payloadLen);
+                crcExpected = computeSum32(p, static_cast<int>(kHeaderSize + payloadLen));
+                crcOk = (crcReceived == crcExpected);
+                if (!crcOk) {
+                    pos = frameStart + 1;   // 累加和不符：坏帧，逐字节重同步
+                    continue;
+                }
+            } else if (!usesSumChecksum(pid)) {
+                crcExpected = computeCrc32(p, static_cast<int>(kHeaderSize + payloadLen));
+                crcReceived = readU32LE(p + kHeaderSize + payloadLen);
+                crcOk = (crcReceived == crcExpected);
+                if (!crcOk) {
+                    // 兼容：部分固件帧尾写 16 位字节累加和（高 16 位为 0）
+                    const uint32_t sum = computeSum16(p, static_cast<int>(kHeaderSize + payloadLen));
+                    if (crcReceived == sum) {
+                        crcOk = true;
+                        crcExpected = sum;
+                    }
+                }
+                if (!crcOk) {
+                    pos = frameStart + 1;   // 坏帧：丢掉并逐字节重同步
+                    continue;
                 }
             }
-            if (!crcOk) {
-                pos = frameStart + 1;   // 坏帧：丢掉并逐字节重同步
-                continue;
-            }
+            // 其余累加和协议（南方/中海达激光、614P、激光标定）累加和位宽各异，维持跳过
         }
 
         // 解析 payload
@@ -406,22 +430,22 @@ void FrameParser::parseTiltMeasure(const uint8_t *p, TiltMeasure &out)
 
 void FrameParser::parseLaser(const uint8_t *p, LaserData &out)
 {
-    out.laserDist    = readFloatLE(p + 0);
-    out.laserBias[0] = readFloatLE(p + 4);
-    out.laserBias[1] = readFloatLE(p + 8);
-    out.targetLat    = readDoubleLE(p + 12);
-    out.targetLon    = readDoubleLE(p + 20);
-    out.targetElev   = readDoubleLE(p + 28);
-    out.poleLat      = readDoubleLE(p + 36);
-    out.poleLon      = readDoubleLE(p + 44);
-    out.poleElev     = readDoubleLE(p + 52);
-    out.solutionType = p[60];
-    out.timestamp    = readU32LE(p + 61);
-    out.latStd       = p[65];
-    out.lonStd       = p[66];
-    out.elevStd      = p[67];
-    out.tiltAngle    = readFloatLE(p + 72);
-    out.checksum     = readU32LE(p + 76);
+    out.laserDist       = readFloatLE(p + 0);
+    out.laserBias[0]    = readFloatLE(p + 4);
+    out.laserBias[1]    = readFloatLE(p + 8);
+    out.targetLat       = readDoubleLE(p + 12);
+    out.targetLon       = readDoubleLE(p + 20);
+    out.targetElev      = readDoubleLE(p + 28);
+    out.poleLat         = readDoubleLE(p + 36);
+    out.poleLon         = readDoubleLE(p + 44);
+    out.poleElev        = readDoubleLE(p + 52);
+    out.errorType       = p[60];
+    out.timestamp       = readU32LE(p + 61);
+    out.latStd          = p[65];
+    out.lonStd          = p[66];
+    out.elevStd         = p[67];
+    out.precisionFactor = readFloatLE(p + 72);
+    out.checksum        = readU32LE(p + 76);
 }
 
 void FrameParser::parseNanfangLaser(const uint8_t *p, NanfangLaserData &out)
@@ -542,7 +566,7 @@ void FrameParser::parseDebugGps(const uint8_t *p, DebugGpsData &out)
 {
     out.itow         = readU32LE(p + 0);
     out.week_num     = readU16LE(p + 4);
-    out.pps_time_us  = readU32LE(p + 6);
+    out.pps_time_ms  = readU32LE(p + 6);
     out.revc_time_ms = readU32LE(p + 10);
     out.fixtype      = p[14];
     out.numSV        = p[15];
@@ -593,9 +617,9 @@ void FrameParser::parseDebugKf(const uint8_t *p, DebugKfData &out)
     out.od_k        = readU16LE(p + 120);
     out.inst_pitch  = readI16LE(p + 122);
     out.inst_yaw    = readI16LE(p + 124);
-    out.time_consume = readFloatLE(p + 126);
-    out.task_period = readU32LE(p + 130);
-    out.cpu_usage   = readU32LE(p + 134);
+    out.time_residual = readFloatLE(p + 126);
+    out.task_period   = readU32LE(p + 130);
+    out.cpu_usage     = readU32LE(p + 134);
     for (int i = 0; i < 3; ++i) out.RK_p[i] = readU16LE(p + 138 + i * 2);
     for (int i = 0; i < 3; ++i) out.Rk_v[i] = readU16LE(p + 144 + i * 2);
     for (int i = 0; i < 3; ++i) out.Rk_b[i] = readU16LE(p + 150 + i * 2);

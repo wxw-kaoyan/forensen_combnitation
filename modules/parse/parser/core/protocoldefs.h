@@ -75,8 +75,9 @@ enum class ProtocolID : uint16_t {
     Im19_Navi        = 0xCD12,  // 'n' NAVI 惯性定位结果     (100B 帧, 校验 1~96 字节)
     Im19_Nasc        = 0xCD13,  // '$GPFMI' 字符格式 NAVI    (NMEA 校验)
     // ── 诺瓦泰 NovAtel OEM 二进制 (AA 44 12 + MsgID) ──
-    Novatel_BestPos  = 0xE042,  // BESTPOSB 最佳位置 (MsgID=42,  payload 72B)
-    Novatel_PsrVel   = 0xE064,  // PSRVELB  伪距速度 (MsgID=100, payload 44B)
+    Novatel_BestPos  = 0xE042,  // BESTPOSB   最佳位置 (MsgID=42,  payload 72B)
+    Novatel_PsrVel   = 0xE064,  // PSRVELB    伪距速度 (MsgID=100, payload 44B)
+    Novatel_BestXYZ  = 0xE0F1,  // BESTXYZB   最佳 ECEF 位置/速度 (MsgID=241, payload 112B)
     // ── AimRT（MCAP）录包 — 非帧格式，通过外部 Python 脚本导出 IMU 数据 ──
     Aimrt_ImuBag     = 0xE100,  // AimRT 录包 IMU (MCAP，每话题一个 CSV)
     Unknown          = 0xFFFF,
@@ -322,6 +323,7 @@ inline int minPayloadLen(ProtocolID pid) {
 // 帧尾写字节累加和（非 CRC32）的协议：CRC32 校验对其不适用，跳过强校验。
 inline bool usesSumChecksum(ProtocolID pid) {
     switch (pid) {
+        case ProtocolID::Laser:
         case ProtocolID::NanfangLaser:
         case ProtocolID::ZhdLaser:
         case ProtocolID::Quat614P:
@@ -372,6 +374,7 @@ inline const char* protocolName(ProtocolID pid) {
         case ProtocolID::Novatel_BestPos: return "BESTPOS_诺瓦泰(42)";
         case ProtocolID::Aimrt_ImuBag:  return "AimRT IMU 录包(MCAP)";
         case ProtocolID::Novatel_PsrVel:  return "PSRVEL_诺瓦泰(100)";
+        case ProtocolID::Novatel_BestXYZ: return "BESTXYZ_诺瓦泰(241)";
         case ProtocolID::Epson_Imu:       return "爱普生IMU";
         case ProtocolID::Ahrs_Aa5:        return "AHRS(AA A5)";
         case ProtocolID::Tx_Att:          return "CAN-姿态(0x19FFCCxx)";
@@ -604,25 +607,25 @@ struct TiltMeasure {
 };
 
 // ════════════════════════════════════════════════════════════════
-//  激光协议 (ID=0x0146, payload=76B)
+//  激光协议 (ID=0x0146, payload=76B, 帧尾 32 位字节累加和)
 // ════════════════════════════════════════════════════════════════
 struct LaserData {
-    float    laserDist;      // m
-    float    laserBias[2];   // deg
-    double   targetLat;      // deg
-    double   targetLon;      // deg
-    double   targetElev;     // m
-    double   poleLat;        // deg
-    double   poleLon;        // deg
-    double   poleElev;       // m
-    uint8_t  solutionType;   // 1=弱信号 2=浮点解 3=强信号 4=LD欠佳 5=过强 6=硬件 9=未知
-    uint32_t timestamp;
-    uint8_t  latStd;         // mm
-    uint8_t  lonStd;         // mm
-    uint8_t  elevStd;        // mm
-    uint8_t  reserved[4];
-    float    tiltAngle;      // deg
-    uint32_t checksum;
+    float    laserDist;      // m   激光距离
+    float    laserBias[2];   // deg 激光安装偏差角 X/Y
+    double   targetLat;      // deg 激光点纬度 (+北纬/-南纬)
+    double   targetLon;      // deg 激光点经度 (+东经/-西经)
+    double   targetElev;     // m   激光点高程
+    double   poleLat;        // deg 杆底纬度 (+北纬/-南纬)
+    double   poleLon;        // deg 杆底经度 (+东经/-西经)
+    double   poleElev;       // m   杆底高度
+    uint8_t  errorType;      // 激光错误类型: 1=信号弱 2=量程错 3=信号太弱 4=LD错误 5=背景光强 6=硬件错误 9=其他未知
+    uint32_t timestamp;      // NMEA=UTC日内毫秒 / Novatel=GPS周内毫秒
+    uint8_t  latStd;         // mm 纬度标准差
+    uint8_t  lonStd;         // mm 经度标准差
+    uint8_t  elevStd;        // mm 高程标准差
+    uint8_t  reserved[4];    // 预留
+    float    precisionFactor;// deg 精度因子
+    uint32_t checksum;       // 帧尾字节累加和（位于 payload 之外，帧偏移 82）
 };
 
 // ════════════════════════════════════════════════════════════════
@@ -757,8 +760,8 @@ struct DebugImuData {
 struct DebugGpsData {
     uint32_t itow;          // GPS 周内秒(ms)
     uint16_t week_num;      // GPS 周
-    uint32_t pps_time_us;   // PPS 触发时刻(us)
-    uint32_t revc_time_ms;  // 数据接收时刻(ms)
+    uint32_t pps_time_ms;   // PPS 触发时刻（设备本地 ms 时钟，在最近一次 PPS 边沿锁存）
+    uint32_t revc_time_ms;  // 数据接收时刻（设备本地 ms 时钟）
     uint8_t  fixtype;       // 定位状态
     uint8_t  numSV;         // 参与解算星数
     uint8_t  multiSVs;      // 双频星数
@@ -804,13 +807,14 @@ struct DebugOdData {
 struct DebugKfData {
     float    pk[18];        // 协方差对角线
     float    imu_bias[6];   // 陀螺/加表零偏
-    float    innov[6];      // 量测新息
+    float    innov[6];      // 量测新息（NED 北东地）：innov[0..2]=速度新息(北,东,地, m/s)，
+                           // innov[3..5]=位置新息(北,东,地, m)，均相对 0x52 GNSS 观测
     uint16_t od_k;          // 里程计刻度
-    int16_t  inst_pitch;    // 安装俯仰
-    int16_t  inst_yaw;      // 安装航向
-    float    time_consume;  // 解算耗时
-    uint32_t task_period;   // 任务周期
-    uint32_t cpu_usage;     // CPU 占用
+    int16_t  inst_pitch;    // 安装俯仰 (单位 0.001 deg)
+    int16_t  inst_yaw;      // 安装航向 (单位 0.001 deg)
+    float    time_residual; // 时间残差 (IMU-GNSS 时间同步偏差, 秒, 可正可负)
+    uint32_t task_period;   // 任务周期 (当前固件恒为 0, 预留)
+    uint32_t cpu_usage;     // CPU 占用 (当前固件恒为 0, 预留)
     uint16_t RK_p[3];       // 位置量测噪声
     uint16_t Rk_v[3];       // 速度量测噪声
     uint16_t Rk_b[3];       // 零偏量测噪声
@@ -894,7 +898,8 @@ struct Eb614GpsData {
 // 0x0131 KF 在线调试量 (208B)
 struct Eb614KfData {
     float    pk[21];           // 协方差对角线(21状态)
-    float    innov[6];         // 量测新息
+    float    innov[6];         // 量测新息（NED 北东地）：innov[0..2]=速度新息(北,东,地, m/s)，
+                               // innov[3..5]=位置新息(北,东,地, m)，均相对 GNSS 观测（同 0x55 约定）
     float    att[3];           // 姿态 (roll/pitch/yaw, deg)
     float    vel[3];           // 速度 (N/E/D, m/s)
     double   pos[3];           // 位置 (lat/lon rad, alt m)
@@ -909,7 +914,8 @@ struct Eb614KfData {
 struct Fs982uKfData {
     float    online_bias[3];   // 在线零偏估计
     float    pk[21];           // 协方差对角线(21状态)
-    float    innov[6];         // 量测新息
+    float    innov[6];         // 量测新息（NED 北东地）：innov[0..2]=速度新息(北,东,地, m/s)，
+                               // innov[3..5]=位置新息(北,东,地, m)，均相对 GNSS 观测（同 0x55 约定）
     float    att[3];           // 姿态 (roll/pitch/yaw, deg)
     float    vel[3];           // 速度 (N/E/D, m/s)
     double   pos[3];           // 位置 (lat/lon rad, alt m)
@@ -1179,6 +1185,40 @@ struct NovatelPsrVelData {
     double   horSpeed;       // 水平速度 (m/s)
     double   trackGround;    // 地面航向 (deg)
     double   verSpeed;       // 垂直速度 (m/s)
+};
+
+// ── BESTXYZB payload (112B, NovAtel OEM7, MsgID=241) ──
+// 最佳可用 ECEF 位置与速度（BESTPOS 的 ECEF 坐标形式）
+// 偏移: 0 解状态 | 4 定位类型 | 8/16/24 PX/PY/PZ(double) |
+//       32/36/40 PX/PY/PZ 标准差(float) |
+//       44 速度解状态 | 48 速度类型 | 52/60/68 VX/VY/VZ(double) |
+//       76/80/84 VX/VY/VZ 标准差(float) | 88 基准站ID(char[4]) |
+//       92 V-latency | 96 diff_age | 100 sol_age |
+//       104 卫星数 | 105 参与解算星数 | 106 L1星数 | 107 多频星数 |
+//       108 保留 | 109 扩展解状态 | 110 Galileo/BeiDou 信号掩码 | 111 GPS/GLONASS 信号掩码
+struct NovatelBestXyzData {
+    uint16_t gpsWeek;
+    uint32_t gpsWeekMs;
+    int32_t  solStatus;       // 位置解状态
+    int32_t  posType;         // 位置类型 (16=SINGLE 等)
+    double   px, py, pz;      // ECEF 位置 (m)
+    float    pxStd, pyStd, pzStd; // 位置标准差 (m)
+    int32_t  velStatus;       // 速度解状态
+    int32_t  velType;         // 速度类型
+    double   vx, vy, vz;      // ECEF 速度 (m/s)
+    float    vxStd, vyStd, vzStd; // 速度标准差 (m/s)
+    char     stnId[5];        // 基准站 ID (原始 char[4] + 结尾 0, 显示时去空格)
+    float    vLatency;        // 速度时延 (s)
+    float    diffAge;         // 差分龄期 (s)
+    float    solAge;          // 解龄期 (s)
+    uint8_t  numSVs;          // 跟踪卫星数
+    uint8_t  numSolnSVs;      // 参与解算卫星数
+    uint8_t  numSolnL1SVs;    // L1/E1/B1 参与解算卫星数
+    uint8_t  numSolnMultiSVs; // 多频参与解算卫星数
+    uint8_t  reserved;        // 保留
+    uint8_t  extSolStatus;    // 扩展解状态
+    uint8_t  galBdsSigMask;   // Galileo/BeiDou 信号使用掩码
+    uint8_t  gpsGloSigMask;   // GPS/GLONASS 信号使用掩码
 };
 
 // ════════════════════════════════════════════════════════════════
@@ -1517,6 +1557,7 @@ struct ParsedFrame {
         LsImuLogData   lsImuLog;
         NovatelBestPosData novatelBestPos;
         NovatelPsrVelData  novatelPsrVel;
+        NovatelBestXyzData novatelBestXyz;
         A3ImuData          a3Imu;
         EpsonImuData       epsonImu;
         AhrsAa5Data        ahrsAa5;

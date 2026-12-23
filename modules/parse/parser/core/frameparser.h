@@ -35,6 +35,10 @@ public:
     // 兼容部分固件把校验写成帧尾 4 字节 [和低][和高][00][00] 的情况
     static uint32_t computeSum16(const uint8_t *data, int len);
 
+    // 累加和校验 (32-bit, 覆盖 AA55 + ID + len + payload)
+    // 激光协议 0x0146 使用 32 位字节累加和作为帧尾校验
+    static uint32_t computeSum32(const uint8_t *data, int len);
+
     // 从 payload 解析为具体结构体
     static ParsedFrame parsePayload(ProtocolID pid,
                                    const uint8_t *payload, int payloadLen,

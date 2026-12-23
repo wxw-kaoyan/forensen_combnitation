@@ -238,8 +238,8 @@ static QList<FieldDescriptor> laserFields()
         {"杆纬度(deg)",   [](const ParsedFrame &f) { return QString::number(f.laser.poleLat, 'f', 7); }},
         {"杆经度(deg)",   [](const ParsedFrame &f) { return QString::number(f.laser.poleLon, 'f', 7); }},
         {"杆高程(m)",     [](const ParsedFrame &f) { return QString::number(f.laser.poleElev, 'f', 3); }},
-        {"解算类型",      [](const ParsedFrame &f) { return QString::number(f.laser.solutionType); }},
-        {"倾斜角(deg)",   [](const ParsedFrame &f) { return QString::number(f.laser.tiltAngle, 'f', 3); }},
+        {"激光错误类型",  [](const ParsedFrame &f) { return QString::number(f.laser.errorType); }},
+        {"精度因子(deg)", [](const ParsedFrame &f) { return QString::number(f.laser.precisionFactor, 'f', 3); }},
     };
 }
 
@@ -757,17 +757,19 @@ static QList<ProtocolDescriptor> laserDescriptors()
         {
             QStringLiteral("激光"),
             ProtocolID::Laser,
-            false,
-            {}, // 非 CSV
+            true,  // 累加和校验
+            QStringLiteral("时间戳(ms),激光距离(m),激光偏角X(deg),激光偏角Y(deg),目标纬度(deg),目标经度(deg),目标高程(m),杆纬度(deg),杆经度(deg),杆高程(m),激光错误类型,精度因子(deg),纬度标准差(mm),经度标准差(mm),高程标准差(mm)\n"),
             [](const QByteArray &d, bool s) { return genericFrameParse(ProtocolID::Laser, d, s); },
             [](const ParsedFrame &f) -> QString {
                 const auto &d = f.laser;
-                return QStringLiteral("LaserDist:%1m Bias(%2,%3)deg Target(%4,%5,%6) Pole(%7,%8,%9) Sol:%10 Tilt:%11deg Std(%12,%13,%14)mm")
+                return QStringLiteral("%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15\n")
+                    .arg(d.timestamp)
                     .arg(d.laserDist, 0, 'f', 3)
                     .arg(d.laserBias[0], 0, 'f', 3).arg(d.laserBias[1], 0, 'f', 3)
-                    .arg(d.targetLat, 0, 'f', 7).arg(d.targetLon, 0, 'f', 7).arg(d.targetElev, 0, 'f', 3)
-                    .arg(d.poleLat, 0, 'f', 7).arg(d.poleLon, 0, 'f', 7).arg(d.poleElev, 0, 'f', 3)
-                    .arg(d.solutionType).arg(d.tiltAngle, 0, 'f', 3)
+                    .arg(d.targetLat, 0, 'f', 8).arg(d.targetLon, 0, 'f', 8).arg(d.targetElev, 0, 'f', 3)
+                    .arg(d.poleLat, 0, 'f', 8).arg(d.poleLon, 0, 'f', 8).arg(d.poleElev, 0, 'f', 3)
+                    .arg(d.errorType)
+                    .arg(d.precisionFactor, 0, 'f', 3)
                     .arg(d.latStd).arg(d.lonStd).arg(d.elevStd);
             },
             laserFields(),

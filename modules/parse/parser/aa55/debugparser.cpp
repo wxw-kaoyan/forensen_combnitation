@@ -55,7 +55,7 @@ QString DebugParser::csvHeaderFor(ProtocolID pid)
             "北向速度(m/s),东向速度(m/s),地向速度(m/s),纬度(deg),经度(deg),高度(m)\n");
     case ProtocolID::Debug_GPS:
         return QStringLiteral(
-            "周内毫秒,GPS周,PPS触发时刻(us),接收时刻(ms),定位类型,解算星数,多频星数,"
+            "周内毫秒,GPS周,PPS触发时刻(ms),接收时刻(ms),定位类型,解算星数,多频星数,"
             "纬度(deg),经度(deg),高度(m),北向速度(m/s),东向速度(m/s),地向速度(m/s),"
             "地速(m/s),运动航向(deg),水平位置精度,垂直位置精度,水平速度精度,垂直速度精度,差分龄期\n");
     case ProtocolID::Debug_DRTK:
@@ -75,9 +75,9 @@ QString DebugParser::csvHeaderFor(ProtocolID pid)
         for (int i = 0; i < 3;  ++i) s << "安装刻度协方差" << i << ',';
         for (int i = 0; i < 3;  ++i) s << "陀螺零偏" << i << "(deg/s),";
         for (int i = 0; i < 3;  ++i) s << "加表零偏" << i << "(mg),";
-        for (int i = 0; i < 3;  ++i) s << "速度新息" << i << ',';
-        for (int i = 0; i < 3;  ++i) s << "位置新息" << i << ',';
-        s << "里程计刻度系数,安装俯仰角,安装偏航角,解算耗时,任务周期,CPU占用,";
+        for (int i = 0; i < 3;  ++i) s << "速度新息" << i << ',';   // NED 北东地 (m/s)，0x52 GNSS 速度新息
+        for (int i = 0; i < 3;  ++i) s << "位置新息" << i << ',';   // NED 北东地 (m)，0x52 GNSS 位置新息
+        s << "里程计刻度系数,安装俯仰角(deg),安装偏航角(deg),时间残差(s),任务周期,CPU占用,";
         for (int i = 0; i < 3;  ++i) s << "位置量测噪声" << i << ',';
         for (int i = 0; i < 3;  ++i) s << "速度量测噪声" << i << ',';
         for (int i = 0; i < 3;  ++i) s << "零偏量测噪声" << i << ',';
@@ -112,7 +112,7 @@ QString DebugParser::csvHeaderFor(ProtocolID pid)
         QString h;
         QTextStream s(&h);
         for (int i = 0; i < 21; ++i) s << "协方差" << i << ',';
-        for (int i = 0; i < 6;  ++i) s << "新息" << i << ',';
+        for (int i = 0; i < 6;  ++i) s << "新息" << i << ',';   // 新息0..2=速度新息(北,东,地 m/s)，3..5=位置新息(北,东,地 m)
         s << "横滚(deg),俯仰(deg),航向(deg),";
         s << "北向速度(m/s),东向速度(m/s),地向速度(m/s),";
         s << "纬度(deg),经度(deg),高程(m),";
@@ -131,7 +131,7 @@ QString DebugParser::csvHeaderFor(ProtocolID pid)
         QTextStream s(&h);
         s << "在线零偏X,在线零偏Y,在线零偏Z,";
         for (int i = 0; i < 21; ++i) s << "协方差" << i << ',';
-        for (int i = 0; i < 6;  ++i) s << "新息" << i << ',';
+        for (int i = 0; i < 6;  ++i) s << "新息" << i << ',';   // 新息0..2=速度新息(北,东,地 m/s)，3..5=位置新息(北,东,地 m)
         s << "横滚(deg),俯仰(deg),航向(deg),";
         s << "北向速度(m/s),东向速度(m/s),地向速度(m/s),";
         s << "纬度(deg),经度(deg),高程(m),";
@@ -195,7 +195,7 @@ QString DebugParser::formatFrameFor(ProtocolID pid, const ParsedFrame &f)
         const auto &d = f.debugGps;
         c << QString::number(d.itow)
           << QString::number(d.week_num)
-          << QString::number(d.pps_time_us)
+          << QString::number(d.pps_time_ms)
           << QString::number(d.revc_time_ms)
           << QString::number(d.fixtype)
           << QString::number(d.numSV)
@@ -233,8 +233,10 @@ QString DebugParser::formatFrameFor(ProtocolID pid, const ParsedFrame &f)
         for (int i = 0; i < 18; ++i) c << QString::number(d.pk[i], 'f', 6);
         for (int i = 0; i < 6;  ++i) c << QString::number(d.imu_bias[i], 'f', 6);
         for (int i = 0; i < 6;  ++i) c << QString::number(d.innov[i], 'f', 6);
-        c << QString::number(d.od_k) << QString::number(d.inst_pitch) << QString::number(d.inst_yaw)
-          << QString::number(d.time_consume, 'f', 6) << QString::number(d.task_period) << QString::number(d.cpu_usage);
+        c << QString::number(d.od_k)
+          << QString::number(d.inst_pitch / 1000.0, 'f', 3)
+          << QString::number(d.inst_yaw   / 1000.0, 'f', 3)
+          << QString::number(d.time_residual, 'f', 6) << QString::number(d.task_period) << QString::number(d.cpu_usage);
         for (int i = 0; i < 3; ++i) c << QString::number(d.RK_p[i]);
         for (int i = 0; i < 3; ++i) c << QString::number(d.Rk_v[i]);
         for (int i = 0; i < 3; ++i) c << QString::number(d.Rk_b[i]);
