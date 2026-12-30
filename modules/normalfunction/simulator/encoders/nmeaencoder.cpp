@@ -1,4 +1,4 @@
-#include "modules/simulator/encoders/nmeaencoder.h"
+#include "modules/normalfunction/simulator/encoders/nmeaencoder.h"
 
 QByteArray NmeaEncoder::pack(const QString &sentence, const QString &body)
 {

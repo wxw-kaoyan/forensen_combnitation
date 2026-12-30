@@ -1,8 +1,8 @@
 #ifndef SIM_PROTOCOL_GPGGA_H
 #define SIM_PROTOCOL_GPGGA_H
 
-#include "modules/simulator/simprotocol.h"
-#include "modules/simulator/encoders/nmeaencoder.h"
+#include "modules/normalfunction/simulator/simprotocol.h"
+#include "modules/normalfunction/simulator/encoders/nmeaencoder.h"
 
 // $GPGGA —— 全球定位系统固定数据（NMEA 文本）
 class Gpgga : public SimProtocol

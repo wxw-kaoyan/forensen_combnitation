@@ -1,9 +1,9 @@
 #ifndef SIM_PROTOCOL_BESTPOSB_H
 #define SIM_PROTOCOL_BESTPOSB_H
 
-#include "modules/simulator/simprotocol.h"
-#include "modules/simulator/encoders/novatelencoder.h"
-#include "modules/simulator/encoders/bytewriter.h"
+#include "modules/normalfunction/simulator/simprotocol.h"
+#include "modules/normalfunction/simulator/encoders/novatelencoder.h"
+#include "modules/normalfunction/simulator/encoders/bytewriter.h"
 
 // NovAtel BESTPOSB —— 最佳位置（message ID = 42）
 class BestPosb : public SimProtocol

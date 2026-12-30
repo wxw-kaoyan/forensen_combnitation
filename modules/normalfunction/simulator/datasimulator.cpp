@@ -1,10 +1,10 @@
-#include "modules/simulator/datasimulator.h"
+#include "modules/normalfunction/simulator/datasimulator.h"
 
 #include <QDateTime>
 #include <QSerialPort>
 #include <QTimer>
 
-#include "modules/simulator/simprotocol.h"
+#include "modules/normalfunction/simulator/simprotocol.h"
 
 DataSimulator::DataSimulator(QObject *parent)
     : QObject(parent)

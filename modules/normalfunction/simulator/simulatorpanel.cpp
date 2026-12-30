@@ -1,8 +1,9 @@
-#include "modules/simulator/simulatorpanel.h"
+#include "modules/normalfunction/simulator/simulatorpanel.h"
 
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QFile>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -14,10 +15,10 @@
 #include <QTableWidget>
 #include <QVBoxLayout>
 
-#include "modules/simulator/datasimulator.h"
-#include "modules/simulator/ppsgenerator.h"
-#include "modules/simulator/simprotocol.h"
-#include "modules/simulator/simprotocolregistry.h"
+#include "modules/normalfunction/simulator/datasimulator.h"
+#include "modules/normalfunction/simulator/ppsgenerator.h"
+#include "modules/normalfunction/simulator/simprotocol.h"
+#include "modules/normalfunction/simulator/simprotocolregistry.h"
 
 namespace {
 
@@ -36,8 +37,11 @@ QComboBox *makeBaudCombo(QWidget *parent, const QString &currentText)
 } // namespace
 
 SimulatorPanel::SimulatorPanel(QWidget *parent)
-    : QWidget(parent)
+    : QDialog(parent)
 {
+    setWindowTitle(QStringLiteral("PPS 数据模拟"));
+    resize(780, 640);
+
     m_pps  = new PpsGenerator(this);
     m_data = new DataSimulator(this);
 
@@ -61,16 +65,19 @@ SimulatorPanel::~SimulatorPanel()
     m_displayProtocols.clear();
 }
 
+void SimulatorPanel::reject()
+{
+    // 关闭窗口（含 Esc）时停止模拟，释放两个串口
+    if (m_pps->isRunning() || m_data->isRunning())
+        stopSimulation();
+    QDialog::reject();
+}
+
 void SimulatorPanel::buildUi()
 {
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(16, 16, 16, 16);
-    root->setSpacing(10);
-
-    // 标题
-    auto *title = new QLabel(QStringLiteral("PPS + 数据模拟"), this);
-    title->setStyleSheet(QStringLiteral("font-size:15px;font-weight:700;color:#12263f;"));
-    root->addWidget(title);
+    root->setContentsMargins(12, 12, 12, 12);
+    root->setSpacing(8);
 
     auto *desc = new QLabel(
         QStringLiteral("一个串口输出 PPS 上升沿(5ms)，另一个串口按协议库输出数据。协议固定值在 sim_protocols.json 中修改，无需重新编译。"),
@@ -102,7 +109,7 @@ void SimulatorPanel::buildUi()
     portLayout->addWidget(m_dataBaudCombo, 1, 3);
 
     m_refreshButton = new QPushButton(QStringLiteral("刷新串口"), portGroup);
-    portLayout->addWidget(m_refreshButton, 0, 4);
+    portLayout->addWidget(m_refreshButton, 0, 4, 2, 1);
     connect(m_refreshButton, &QPushButton::clicked, this, &SimulatorPanel::refreshPorts);
 
     root->addWidget(portGroup);
@@ -141,7 +148,7 @@ void SimulatorPanel::buildUi()
     m_protocolTable->setMinimumHeight(160);
     protoLayout->addWidget(m_protocolTable);
 
-    root->addWidget(protoGroup);
+    root->addWidget(protoGroup, 1);
 
     // 启停 + 状态
     auto *ctrlRow = new QHBoxLayout;
@@ -174,8 +181,6 @@ void SimulatorPanel::buildUi()
     m_logEdit->setMaximumHeight(120);
     m_logEdit->setFont(QFont(QStringLiteral("Consolas"), 10));
     root->addWidget(m_logEdit);
-
-    root->addStretch(1);
 }
 
 void SimulatorPanel::populatePorts(QComboBox *combo)

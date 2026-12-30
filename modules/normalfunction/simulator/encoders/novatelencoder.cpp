@@ -1,4 +1,4 @@
-#include "modules/simulator/encoders/novatelencoder.h"
+#include "modules/normalfunction/simulator/encoders/novatelencoder.h"
 
 // NovAtel 32-bit CRC（初值 0，无最终取反；与 rtklib rtk_crc32 一致）
 uint32_t NovatelEncoder::crc32(const QByteArray &data)

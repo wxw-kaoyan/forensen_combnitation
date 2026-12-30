@@ -5,7 +5,7 @@
 #include <QJsonObject>
 #include <QString>
 
-#include "modules/simulator/simclock.h"
+#include "modules/normalfunction/simulator/simclock.h"
 
 // ────────────────────────────────────────────────────────────
 //  模拟协议抽象基类

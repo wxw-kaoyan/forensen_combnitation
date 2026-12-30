@@ -2,6 +2,8 @@
 #include "modules/can/core/canworker.h"
 #include "common/pcanconnection.h"
 #include "modules/parse/parser/can/canrealtimedecoder.h"
+#include "modules/ota/core/otaworker.h"
+#include "modules/ota/core/otaprotocol.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -19,12 +21,15 @@
 #include <QThread>
 #include <QMetaObject>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QInputDialog>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QDateTime>
 #include <QSettings>
 #include <QCoreApplication>
 #include <cstring>
+#include <cstdint>
 
 namespace {
 
@@ -205,7 +210,15 @@ CanPanel::CanPanel(QWidget *parent)
 
 CanPanel::~CanPanel()
 {
-    // 先停工作线程（不再产生新帧），再刷完写缓冲并关文件，避免尾部数据丢失
+    // 先取消正在进行的 OTA，再停工作线程（不再产生新帧），最后刷完写缓冲并关文件
+    if (m_otaThread) {
+        if (m_otaWorker)
+            QMetaObject::invokeMethod(m_otaWorker, &OtaWorker::cancel, Qt::QueuedConnection);
+        m_otaThread->quit();
+        m_otaThread->wait(3000);
+        m_otaWorker = nullptr;
+        m_otaThread = nullptr;
+    }
     stopWorker();
     if (m_saveFlushTimer)
         m_saveFlushTimer->stop();
@@ -222,6 +235,7 @@ void CanPanel::buildUi()
 
     // ── 连接设置 ──
     auto *connGroup = new QGroupBox(QStringLiteral("PCAN 连接"), this);
+    m_connGroup = connGroup;
     auto *connLay = new QHBoxLayout(connGroup);
 
     m_channelCombo = new QComboBox;
@@ -258,6 +272,7 @@ void CanPanel::buildUi()
 
     // ── 发送 ──
     auto *txGroup = new QGroupBox(QStringLiteral("发送"), this);
+    m_txGroup = txGroup;
     auto *txRoot = new QVBoxLayout(txGroup);
     auto *txLay = new QHBoxLayout;
 
@@ -306,7 +321,92 @@ void CanPanel::buildUi()
         m_txDataEdit->setPlaceholderText(checked
             ? QStringLiteral("最多 64 字节（CANFD），如 01 02 03 04")
             : QStringLiteral("最多 8 字节，如 01 02 03 04"));
+        // OTA 选项随连接模式联动：CAN 默认 0x64 标准帧；CANFD 默认 0x202 扩展帧 + A3 扫描
+        if (m_otaScanCheck) {
+            m_otaScanCheck->setVisible(checked);
+            if (!checked)
+                m_otaScanCheck->setChecked(false);
+        }
+        if (m_otaTxIdEdit && m_otaRxIdEdit && m_otaExtCheck) {
+            if (checked) {
+                if (m_otaTxIdEdit->text().trimmed() == QStringLiteral("64"))
+                    m_otaTxIdEdit->setText(QStringLiteral("202"));
+                if (m_otaRxIdEdit->text().trimmed() == QStringLiteral("64"))
+                    m_otaRxIdEdit->setText(QStringLiteral("202"));
+                m_otaExtCheck->setChecked(true);
+            } else {
+                if (m_otaTxIdEdit->text().trimmed() == QStringLiteral("202"))
+                    m_otaTxIdEdit->setText(QStringLiteral("64"));
+                if (m_otaRxIdEdit->text().trimmed() == QStringLiteral("202"))
+                    m_otaRxIdEdit->setText(QStringLiteral("64"));
+                m_otaExtCheck->setChecked(false);
+            }
+        }
     });
+
+    // ── OTA 升级（CAN / CANFD，复用上面的 PCAN 连接） ──
+    auto *otaGroup = new QGroupBox(QStringLiteral("OTA 升级（CAN / CANFD）"), this);
+    auto *otaLay = new QVBoxLayout(otaGroup);
+
+    auto *otaRow1 = new QHBoxLayout;
+    m_otaFwEdit = new QLineEdit;
+    m_otaFwEdit->setReadOnly(true);
+    m_otaFwEdit->setPlaceholderText(QStringLiteral("选择固件文件（.firmware）"));
+    m_otaBrowseBtn = new QPushButton(QStringLiteral("浏览..."));
+    m_otaFwInfoLabel = new QLabel(QStringLiteral("未选择固件"));
+    m_otaFwInfoLabel->setStyleSheet(QStringLiteral("font-size:11px;color:#617487;"));
+    otaRow1->addWidget(new QLabel(QStringLiteral("固件:")));
+    otaRow1->addWidget(m_otaFwEdit, 2);
+    otaRow1->addWidget(m_otaBrowseBtn);
+    otaRow1->addWidget(m_otaFwInfoLabel, 3);
+    otaLay->addLayout(otaRow1);
+
+    auto *otaRow2 = new QHBoxLayout;
+    m_otaAllowNoCrcCheck = new QCheckBox(QStringLiteral("允许无#CRC"));
+    m_otaAllowNoCrcCheck->setToolTip(QStringLiteral("固件文件名可无 #CRC（不做 CRC32 校验）"));
+    m_otaAllowNoCrcCheck->setChecked(true);
+    m_otaAutoResetCheck = new QCheckBox(QStringLiteral("自动进BL"));
+    m_otaAutoResetCheck->setToolTip(QStringLiteral("取消勾选 = 设备已手动进入 Bootloader，直接按 Bootloader 握手"));
+    m_otaAutoResetCheck->setChecked(true);
+    m_otaScanCheck = new QCheckBox(QStringLiteral("A3多设备扫描"));
+    m_otaScanCheck->setToolTip(QStringLiteral("CANFD：广播 0x631 扫描 A3 子节点（0x531），再按 0x202+子节点ID 逐个升级"));
+    m_otaScanCheck->setVisible(false);
+    m_otaTxIdEdit = new QLineEdit;
+    m_otaTxIdEdit->setMaximumWidth(64);
+    m_otaTxIdEdit->setPlaceholderText(QStringLiteral("hex"));
+    m_otaTxIdEdit->setText(QStringLiteral("64"));
+    m_otaRxIdEdit = new QLineEdit;
+    m_otaRxIdEdit->setMaximumWidth(64);
+    m_otaRxIdEdit->setPlaceholderText(QStringLiteral("hex"));
+    m_otaRxIdEdit->setText(QStringLiteral("64"));
+    m_otaExtCheck = new QCheckBox(QStringLiteral("扩展帧"));
+    m_otaStartBtn = new QPushButton(QStringLiteral("开始升级"));
+    m_otaCancelBtn = new QPushButton(QStringLiteral("取消"));
+    m_otaCancelBtn->setEnabled(false);
+    m_otaProgress = new QProgressBar;
+    m_otaProgress->setRange(0, 100);
+    m_otaProgress->setValue(0);
+    m_otaProgress->setMaximumWidth(150);
+    m_otaPhaseLabel = new QLabel(QStringLiteral("就绪"));
+    otaRow2->addWidget(m_otaAllowNoCrcCheck);
+    otaRow2->addWidget(m_otaAutoResetCheck);
+    otaRow2->addWidget(m_otaScanCheck);
+    otaRow2->addWidget(new QLabel(QStringLiteral("下发ID:")));
+    otaRow2->addWidget(m_otaTxIdEdit);
+    otaRow2->addWidget(new QLabel(QStringLiteral("上收ID:")));
+    otaRow2->addWidget(m_otaRxIdEdit);
+    otaRow2->addWidget(m_otaExtCheck);
+    otaRow2->addWidget(m_otaStartBtn);
+    otaRow2->addWidget(m_otaCancelBtn);
+    otaRow2->addWidget(m_otaProgress);
+    otaRow2->addWidget(m_otaPhaseLabel);
+    otaRow2->addStretch();
+    otaLay->addLayout(otaRow2);
+    root->addWidget(otaGroup);
+
+    connect(m_otaBrowseBtn, &QPushButton::clicked, this, &CanPanel::onOtaBrowseFirmware);
+    connect(m_otaStartBtn, &QPushButton::clicked, this, &CanPanel::onOtaStart);
+    connect(m_otaCancelBtn, &QPushButton::clicked, this, &CanPanel::onOtaCancel);
 
     // ── 接收 / 实时解析（同一个容器：左接收，右解析结果）──
     auto *rxGroup = new QGroupBox(QStringLiteral("接收 / 实时解析"), this);
@@ -390,6 +490,12 @@ void CanPanel::buildUi()
             this, &CanPanel::saveCurrentQuickCommand);
     connect(m_quickDelBtn, &QPushButton::clicked,
             this, &CanPanel::deleteCurrentQuickCommand);
+    connect(m_otaAllowNoCrcCheck, &QCheckBox::toggled, this, [this](bool) {
+        const QString fw = m_otaFwEdit->text().trimmed();
+        if (!fw.isEmpty())
+            updateOtaFirmwareInfo(fw);
+    });
+    updateOtaControls();
 }
 
 void CanPanel::startWorker()
@@ -595,6 +701,10 @@ void CanPanel::onConnected()
 
 void CanPanel::onDisconnected()
 {
+    if (m_otaRunning && m_otaWorker) {
+        appendLog(QStringLiteral("[OTA] CAN 连接已断开，正在中断升级..."));
+        QMetaObject::invokeMethod(m_otaWorker, &OtaWorker::cancel, Qt::QueuedConnection);
+    }
     setConnectedState(false);
     appendLog(QStringLiteral("已断开"));
 }
@@ -614,11 +724,20 @@ void CanPanel::setConnectedState(bool connected)
         : QStringLiteral("color: #888;"));
     if (!connected && m_periodicCheck->isChecked())
         m_periodicCheck->setChecked(false);
+    updateOtaControls();
 }
 
 void CanPanel::onFrameReceived(quint32 id, const QByteArray &data,
                                quint8 msgType, quint64 timestampUs)
 {
+    // OTA 升级期间把收到的帧转发给 OtaWorker 解码 ACK（不受暂停刷新影响）
+    if (m_otaRunning && m_otaWorker) {
+        OtaWorker *w = m_otaWorker;
+        QMetaObject::invokeMethod(w, [w, id, data, msgType, timestampUs]() {
+            w->onCanFrame(id, data, msgType, timestampUs);
+        }, Qt::QueuedConnection);
+    }
+
     quint64 rowKey = 0;
     const QString parsedText = handleParsedFrame(id, data, timestampUs, &rowKey);
 
@@ -1044,9 +1163,209 @@ void CanPanel::onLog(const QString &msg)
 void CanPanel::onError(const QString &msg)
 {
     appendLog(QStringLiteral("[错误] ") + msg);
+    if (m_otaRunning && m_otaWorker) {
+        appendLog(QStringLiteral("[OTA] CAN 通道异常，正在中断升级..."));
+        QMetaObject::invokeMethod(m_otaWorker, &OtaWorker::cancel, Qt::QueuedConnection);
+    }
 }
 
 void CanPanel::appendLog(const QString &msg)
 {
     m_logEdit->append(msg);
+}
+
+// ═══════════════════════════════════════════════════
+//  OTA 升级（CAN / CANFD，复用本页 PCAN 连接）
+// ═══════════════════════════════════════════════════
+
+void CanPanel::onOtaBrowseFirmware()
+{
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("选择固件文件"), QString(),
+        QStringLiteral("固件文件 (*.firmware);;所有文件 (*)"));
+    if (path.isEmpty())
+        return;
+    m_otaFwEdit->setText(path);
+    updateOtaFirmwareInfo(path);
+}
+
+void CanPanel::updateOtaFirmwareInfo(const QString &path)
+{
+    QFileInfo fi(path);
+    const QString name = fi.fileName();
+    const uint32_t nameCrc = OtaProtocol::extractCrcFromFileName(name);
+    QString crcErr;
+    const uint32_t localCrc = OtaProtocol::crc32File(path, &crcErr);
+
+    QString text = QStringLiteral("大小: %1 KB").arg(fi.size() / 1024.0, 0, 'f', 1);
+    if (nameCrc) {
+        text += QStringLiteral("  文件名 CRC: %1").arg(nameCrc);
+    } else {
+        text += QStringLiteral("  文件名 CRC: 未找到(#CRC)%1")
+                    .arg(m_otaAllowNoCrcCheck->isChecked()
+                             ? QStringLiteral("（允许，跳过校验）")
+                             : QStringLiteral("（升级会报错）"));
+    }
+    if (localCrc) {
+        text += QStringLiteral("  本地 CRC: %1").arg(localCrc);
+        if (nameCrc)
+            text += (localCrc == nameCrc) ? QStringLiteral(" ✓一致")
+                                          : QStringLiteral(" ✗不一致");
+    } else if (!crcErr.isEmpty()) {
+        text += QStringLiteral("  本地 CRC: %1").arg(crcErr);
+    }
+    m_otaFwInfoLabel->setText(text);
+}
+
+void CanPanel::updateOtaControls()
+{
+    if (!m_otaStartBtn)
+        return;
+
+    const bool canFd = m_fdCheck->isChecked();
+    const bool running = m_otaRunning;
+
+    m_otaStartBtn->setEnabled(!running && m_connected);
+    m_otaStartBtn->setToolTip(m_connected
+                                  ? QString()
+                                  : QStringLiteral("请先在 PCAN 连接区连接 CAN 通道"));
+    m_otaCancelBtn->setEnabled(running);
+    m_otaFwEdit->setEnabled(!running);
+    m_otaBrowseBtn->setEnabled(!running);
+    m_otaAllowNoCrcCheck->setEnabled(!running);
+    m_otaAutoResetCheck->setEnabled(!running);
+    m_otaScanCheck->setVisible(canFd);
+    m_otaScanCheck->setEnabled(!running);
+    m_otaTxIdEdit->setEnabled(!running);
+    m_otaRxIdEdit->setEnabled(!running);
+    m_otaExtCheck->setEnabled(!running);
+
+    // 升级期间锁定 PCAN 连接区与发送区，避免误断开或误发帧干扰升级
+    if (m_connGroup)
+        m_connGroup->setEnabled(!running);
+    if (m_txGroup)
+        m_txGroup->setEnabled(!running);
+}
+
+void CanPanel::onOtaStart()
+{
+    if (m_otaRunning || m_otaWorker)
+        return;
+    if (!m_connected) {
+        appendLog(QStringLiteral("[OTA] 未连接，请先在 PCAN 连接区连接 CAN 通道"));
+        QMessageBox::warning(this, QStringLiteral("提示"),
+                             QStringLiteral("请先连接 CAN 通道，连接后才能升级。"));
+        return;
+    }
+
+    const bool canFd = m_fdCheck->isChecked();
+
+    OtaWorker::Config cfg;
+    cfg.transport = canFd ? OtaWorker::Transport::CanFd : OtaWorker::Transport::Can;
+    cfg.useExternalCan = true;
+    cfg.autoReset = m_otaAutoResetCheck->isChecked();
+    cfg.allowNoNameCrc = m_otaAllowNoCrcCheck->isChecked();
+    cfg.canFdScanNodes = canFd && m_otaScanCheck->isChecked();
+    cfg.canExtended = m_otaExtCheck->isChecked();
+
+    quint32 txId = 0;
+    quint32 rxId = 0;
+    const bool txOk = parseHexIdText(m_otaTxIdEdit->text(), &txId);
+    const bool rxOk = parseHexIdText(m_otaRxIdEdit->text(), &rxId);
+    if (!cfg.canFdScanNodes && (!txOk || !rxOk)) {
+        QMessageBox::warning(this, QStringLiteral("提示"),
+                             QStringLiteral("CAN 下发/上收 ID 需填写十六进制（如 64 或 202）。"));
+        return;
+    }
+    cfg.canTxId = txId;
+    cfg.canRxId = rxId;
+
+    const QString fw = m_otaFwEdit->text().trimmed();
+    if (fw.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("提示"),
+                             QStringLiteral("请先选择固件文件。"));
+        return;
+    }
+    cfg.firmwarePath = fw;
+
+    m_otaThread = new QThread(this);
+    m_otaWorker = new OtaWorker();
+    m_otaWorker->setConfig(cfg);
+    m_otaWorker->moveToThread(m_otaThread);
+
+    connect(m_otaThread, &QThread::started, m_otaWorker, &OtaWorker::start);
+    connect(m_otaWorker, &OtaWorker::logMessage, this, &CanPanel::onOtaLog);
+    connect(m_otaWorker, &OtaWorker::progress, m_otaProgress, &QProgressBar::setValue);
+    connect(m_otaWorker, &OtaWorker::phaseChanged, this, &CanPanel::onOtaPhaseChanged);
+    connect(m_otaWorker, &OtaWorker::finished, this, &CanPanel::onOtaFinished);
+    connect(m_otaWorker, &OtaWorker::finished, m_otaThread, &QThread::quit);
+    connect(m_otaThread, &QThread::finished, m_otaWorker, &QObject::deleteLater);
+    connect(m_otaThread, &QThread::finished, m_otaThread, &QObject::deleteLater);
+    // 外部 CAN：worker 的发送请求转交 CanWorker 的 PCAN 连接（主线程执行，安全）
+    connect(m_otaWorker, &OtaWorker::canTxRequested, this,
+            [this](quint32 id, const QByteArray &data, bool extended) {
+                emit requestSend(id, data, extended);
+            }, Qt::QueuedConnection);
+
+    m_otaRunning = true;
+    m_otaProgress->setValue(0);
+    m_otaPhaseLabel->setText(QStringLiteral("阶段: 连接 — 准备升级"));
+    appendLog(QStringLiteral("[OTA] ===== 开始 %1 升级 =====")
+                  .arg(canFd ? QStringLiteral("CANFD") : QStringLiteral("CAN")));
+    updateOtaControls();
+    m_otaThread->start();
+}
+
+void CanPanel::onOtaCancel()
+{
+    if (m_otaWorker) {
+        appendLog(QStringLiteral("[OTA] 用户请求取消，等待当前操作退出..."));
+        QMetaObject::invokeMethod(m_otaWorker, &OtaWorker::cancel, Qt::QueuedConnection);
+        m_otaCancelBtn->setEnabled(false);
+    }
+}
+
+void CanPanel::onOtaLog(const QString &msg)
+{
+    appendLog(QStringLiteral("[OTA] ") + msg);
+}
+
+void CanPanel::onOtaPhaseChanged(OtaWorker::Phase phase, const QString &text)
+{
+    QString phaseName;
+    switch (phase) {
+    case OtaWorker::Phase::Idle:         phaseName = QStringLiteral("就绪"); break;
+    case OtaWorker::Phase::Connecting:   phaseName = QStringLiteral("连接"); break;
+    case OtaWorker::Phase::Resetting:    phaseName = QStringLiteral("进Bootloader"); break;
+    case OtaWorker::Phase::Handshaking:  phaseName = QStringLiteral("握手"); break;
+    case OtaWorker::Phase::Erasing:      phaseName = QStringLiteral("擦除"); break;
+    case OtaWorker::Phase::Programming:  phaseName = QStringLiteral("烧写"); break;
+    case OtaWorker::Phase::Verifying:    phaseName = QStringLiteral("校验"); break;
+    case OtaWorker::Phase::Rebooting:    phaseName = QStringLiteral("重启"); break;
+    case OtaWorker::Phase::Done:         phaseName = QStringLiteral("完成"); break;
+    case OtaWorker::Phase::Failed:       phaseName = QStringLiteral("失败"); break;
+    }
+    m_otaPhaseLabel->setText(QStringLiteral("阶段: %1 — %2").arg(phaseName, text));
+}
+
+void CanPanel::onOtaFinished(bool success, const QString &summary)
+{
+    m_otaRunning = false;
+    m_otaWorker = nullptr;
+    m_otaThread = nullptr;
+
+    // 解锁主连接与发送区，并恢复当前连接状态对应的控件状态
+    updateOtaControls();
+    setConnectedState(m_connected);
+    updateOtaControls();
+
+    if (success) {
+        m_otaPhaseLabel->setText(QStringLiteral("✓ %1").arg(summary));
+        appendLog(QStringLiteral("[OTA] ✓ ") + summary);
+        QMessageBox::information(this, QStringLiteral("升级完成"), summary);
+    } else {
+        m_otaPhaseLabel->setText(QStringLiteral("✗ %1").arg(summary));
+        appendLog(QStringLiteral("[OTA] ✗ ") + summary);
+        QMessageBox::warning(this, QStringLiteral("升级失败"), summary);
+    }
 }

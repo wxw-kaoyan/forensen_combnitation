@@ -65,6 +65,12 @@ public:
         bool    versionOnly = false;
         // 只测试串口连接（UI「连接」按钮用）：打开串口、等设备数据，不升级、不发指令
         bool    connectOnly = false;
+        // 串口链路复用宿主（串口助手）已建立的串口连接：不自行打开/关闭串口，
+        // 收发数据与切换波特率都通过 serialTxRequested / serialBaudRequested 交给宿主执行
+        bool    useExternalSerial = false;
+        // CAN/CANFD 链路复用宿主（CAN通讯页面）已打开的 PCAN 通道：
+        // 发送通过 canTxRequested 交给宿主，接收帧由宿主转发到 onCanFrame()
+        bool    useExternalCan = false;
     };
 
     explicit OtaWorker(QObject *parent = nullptr);
@@ -75,6 +81,10 @@ public:
 public slots:
     void start();   // worker 线程入口
     void cancel();
+    // 外部串口（useExternalSerial）收到宿主转发来的原始数据时调用
+    void onTransportData(const QByteArray &data);
+    // 外部 CAN（useExternalCan）收到宿主转发来的帧时调用
+    void onCanFrame(quint32 id, const QByteArray &data, quint8 msgType, quint64 timestampUs);
 
 signals:
     void phaseChanged(OtaWorker::Phase phase, const QString &text);
@@ -82,12 +92,15 @@ signals:
     void logMessage(const QString &msg);
     void versionRead(const QString &raw);   // 设备版本应答原文（不做解析）
     void finished(bool success, const QString &summary);
+    // 外部串口模式：请宿主发送一帧数据 / 把串口切到指定波特率
+    void serialTxRequested(const QByteArray &data);
+    void serialBaudRequested(int baud);
+    // 外部 CAN 模式：请宿主发送一帧 CAN/CANFD 数据
+    void canTxRequested(quint32 id, const QByteArray &data, bool extended);
 
 private slots:
-    void onTransportData(const QByteArray &data);
     void onTransportConnected();
     void onTransportError(const QString &msg);
-    void onCanFrame(quint32 id, const QByteArray &data, quint8 msgType, quint64 timestampUs);
 
 private:
     // ── 传输层 ──

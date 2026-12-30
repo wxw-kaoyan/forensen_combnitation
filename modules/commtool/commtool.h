@@ -32,6 +32,19 @@ public:
     explicit CommTool(Ui::MainWindow *ui, QObject *parent = nullptr);
     ~CommTool() override;
 
+    // ---- OTA 附加功能复用主串口连接（模块间最小接口）----
+    bool isSerialConnected() const;
+    bool isTcpConnected() const;
+    QString mainSerialPortName() const;
+    int mainSerialBaud() const;
+    void otaSendSerial(const QByteArray &data);
+    void otaSetSerialBaud(int baud);
+    void setOtaBusy(bool busy);   // OTA 期间锁定主连接与手动发送
+
+signals:
+    void mainConnectionChanged();            // 主连接建立/断开/状态变化
+    void mainSerialData(const QByteArray &data); // 主串口收到的原始数据（供 OTA 转发）
+
 protected:
     bool eventFilter(QObject *obj, QEvent *event) override;
 
@@ -85,6 +98,11 @@ private:
     bool m_connected = false;
     bool m_hexDisplay = false;
     bool m_saving = false;
+
+    // 当前主串口连接参数（供 OTA 面板读取）
+    QString m_serialPortName;
+    int     m_serialBaud = 115200;
+    bool    m_otaBusy = false;
 
     // 发送框指令补全
     QCompleter *m_cmdCompleter  = nullptr;

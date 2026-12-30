@@ -1,8 +1,8 @@
 #ifndef SIMULATORPANEL_H
 #define SIMULATORPANEL_H
 
+#include <QDialog>
 #include <QList>
-#include <QWidget>
 
 class QComboBox;
 class QLabel;
@@ -15,13 +15,17 @@ class PpsGenerator;
 class SimProtocol;
 
 // PPS + 数据模拟面板：PPS 串口 + 数据串口 + 协议勾选 + 启停
-class SimulatorPanel : public QWidget
+// 作为「常用工具」弹出窗口使用，关闭时自动停止模拟并释放串口
+class SimulatorPanel : public QDialog
 {
     Q_OBJECT
 
 public:
     explicit SimulatorPanel(QWidget *parent = nullptr);
     ~SimulatorPanel() override;
+
+public slots:
+    void reject() override;
 
 private slots:
     void refreshPorts();

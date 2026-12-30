@@ -8,7 +8,7 @@
 > 支持**串口**与 **TCP 网络**两种升级链路，协议帧内容完全相同，仅传输层不同。
 >
 > **一期范围（本次实现）**：升级功能（协议层 + 升级状态机 + 升级面板）。
-> 解析/分析为后续扩展，不在本次范围内；本模块**不包含任何仿真器**，也不依赖 `modules/simulator`。
+> 解析/分析为后续扩展，不在本次范围内；本模块**不包含任何仿真器**，也不依赖 `modules/normalfunction/simulator`。
 
 ---
 
@@ -122,7 +122,7 @@ struct OtaDataFrame {           // 81 字节
 
 ## 2. 模块总体架构
 
-独立目录 `modules/ota/`，**不依赖** `modules/parse`、`modules/simulator`；传输层复用
+独立目录 `modules/ota/`，**不依赖** `modules/parse`、`modules/normalfunction/simulator`；传输层复用
 `common/serialconnection`（串口）与 `common/tcpconnection`（TCP），二者信号槽接口一致
 （`send(QByteArray)` / `dataReceived(QByteArray)` / `connected()` / `errorOccurred()`）。
 
@@ -242,12 +242,17 @@ private:
 1. `CMakeLists.txt`：源文件列表加入 `modules/ota/core/otaprotocol.cpp`、
    `modules/ota/core/otaworker.cpp`、`modules/ota/ui/otapanel.cpp`；
    头文件包含路径已有工程根目录（`modules/...` 风格 include）。
-2. `mainwindow.ui`：主 TabWidget 新增页「OTA升级」（`otaTab` + `verticalLayout_ota`）。
+2. `mainwindow.ui`：嵌入串口助手页左侧「附加功能」的 `extraFuncTabWidget`，
+   新增第三页「OTA升级」（`otaTab` + `verticalLayout_ota`）；原顶层「OTA升级」页签移除。
 3. `mainwindow.cpp`：
    ```cpp
-   auto *otaPanel = new OtaPanel(ui->otaTab);
+   auto *otaPanel = new OtaPanel(m_commTool, ui->otaTab);
    ui->verticalLayout_ota->addWidget(otaPanel);
    ```
+   该面板仅保留串口链路，不再单独选串口，复用串口助手主界面「连接」建立的串口连接；
+   未连接时「开始升级」「读取版本」禁用，升级期间锁定主连接并在结束后恢复原波特率。
+4. CAN / CANFD 升级界面移到「CAN通讯」页面（`CanPanel` 的「OTA 升级（CAN / CANFD）」区），
+   复用该页已连接的 PCAN 连接（`useExternalCan`），未连接时禁用「开始升级」。
 
 ---
 
@@ -265,7 +270,7 @@ private:
 
 ## 6. 已确认决策
 
-1. 模块完全独立，不做 Bootloader 仿真器，不与 `modules/simulator` 耦合。
+1. 模块完全独立，不做 Bootloader 仿真器，不与 `modules/normalfunction/simulator` 耦合。
 2. 支持**串口**与 **TCP** 两种升级链路，协议帧一致。
 3. 进 Bootloader 保留两种方式：界面勾选「自动发复位帧」（默认）或取消勾选走手动。
 4. 一期只实现升级功能；解析/分析以后再说。

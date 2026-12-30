@@ -6,7 +6,6 @@
 #include "modules/analysis/compare/analysispanel.h"
 #include "modules/analysis/raw/rawanalysispanel.h"
 #include "modules/parse/parsepanel.h"
-#include "modules/simulator/simulatorpanel.h"
 #include "modules/ota/ui/otapanel.h"
 #include "modules/can/ui/canpanel.h"
 #include "common/toolprocess.h"
@@ -59,13 +58,9 @@ MainWindow::MainWindow(QWidget *parent)
         ui->verticalLayout_compareAnalysis->addWidget(m_analysisPanel);
     }
 
-    // ---- PPS + 数据模拟面板 ----
-    m_simulatorPanel = new SimulatorPanel(ui->simulatorTab);
-    ui->verticalLayout_simulator->addWidget(m_simulatorPanel);
-
-    // ---- OTA 升级面板（独立模块：串口 / TCP 固件升级） ----
+    // ---- OTA 升级面板（位于串口助手「附加功能」页签，串口链路复用主界面连接） ----
     {
-        auto *otaPanel = new OtaPanel(ui->otaTab);
+        auto *otaPanel = new OtaPanel(m_commTool, ui->otaTab);
         ui->verticalLayout_ota->addWidget(otaPanel);
     }
 

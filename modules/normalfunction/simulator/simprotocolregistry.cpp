@@ -1,13 +1,13 @@
-#include "modules/simulator/simprotocolregistry.h"
+#include "modules/normalfunction/simulator/simprotocolregistry.h"
 
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 
-#include "modules/simulator/protocols/gprmc.h"
-#include "modules/simulator/protocols/gpgga.h"
-#include "modules/simulator/protocols/bestposb.h"
-#include "modules/simulator/protocols/psrvelb.h"
+#include "modules/normalfunction/simulator/protocols/gprmc.h"
+#include "modules/normalfunction/simulator/protocols/gpgga.h"
+#include "modules/normalfunction/simulator/protocols/bestposb.h"
+#include "modules/normalfunction/simulator/protocols/psrvelb.h"
 
 // ────────────────────────────────────────────────────────────
 //  协议工厂：加协议 = include 头文件 + 加一个 else-if 分支

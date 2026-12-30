@@ -1,4 +1,4 @@
-#include "modules/simulator/ppsgenerator.h"
+#include "modules/normalfunction/simulator/ppsgenerator.h"
 
 #include <QDateTime>
 #include <QElapsedTimer>

@@ -8,18 +8,17 @@
 
 ## 1. 功能总览
 
-主界面为 8 个顶层页签，每个页签由独立模块实现：
+主界面为 7 个顶层页签，每个页签由独立模块实现：
 
 | 页签 | 功能 | 代码模块 |
 |---|---|---|
 | **NTRIP转发工具** | 基于 NTRIP(HTTP1.0) 拉取差分数据，实时查看流量、维护数据池，并转发至多个 TCP / 串口目标；支持 FixGGA 坐标覆盖与原始数据落盘 | `modules/ntrip` |
-| **TCP串口助手** | 通用串口 / TCP Client 调试终端，含「常用AT指令」与「实时解析」两个子页 | `modules/commtool` |
+| **TCP串口助手** | 通用串口 / TCP Client 调试终端，含「常用AT指令」「实时解析」「OTA升级」三个子页；OTA 串口升级复用主界面「连接」建立的串口连接 | `modules/commtool`、`modules/ota` |
 | **数据解析** | 离线二进制数据文件的协议解析，按协议分类下拉选择，结果可导出 CSV/TXT | `modules/parse` |
 | **原始数据分析** | RINEX 观测文件质量检核，以及 IMU / 真值数据读取与统计 | `modules/analysis/raw` |
 | **对比分析** | 多源数据时间对齐与比对，图表化展示 | `modules/analysis/compare` |
-| **常用工具** | 外部工具（Converter、rtkplot 等）的进程管理 | `common/toolprocess*` |
-| **PPS数据模拟** | 生成 PPS 脉冲与多种协议数据流，用于设备联试与上位机自测 | `modules/simulator` |
-| **OTA升级** | 固件升级：原极（`55 AA` 帧，串口），含握手、擦除、分块烧写、CRC 校验、重启；CAN 链路预留 | `modules/ota` |
+| **常用工具** | 外部工具（Converter、rtkplot 等）的进程管理；超达投影 / Allan 方差 / 6+12 标定 / 拉温分析 / PPS数据模拟（弹窗） | `common/toolprocess*`、`modules/normalfunction` |
+| **CAN通讯** | PCAN 收发、按 ID 解析与保存；内置 CAN/CANFD OTA 升级（复用当前 PCAN 连接，连接后才能升级） | `modules/can`、`modules/ota` |
 
 ---
 
@@ -40,7 +39,7 @@
 
 统一 AA55 帧格式：`AA 55 + id(u16) + length(u16) + payload + CRC32(初值 1)`。
 
-### 2.2 数据模拟（`modules/simulator`）
+### 2.2 数据模拟（`modules/normalfunction/simulator`）
 
 | 编码器 | 用途 |
 |---|---|
@@ -55,7 +54,7 @@
 ```
 forensen_combnitation/
 ├── main.cpp                    程序入口（应用图标、启动 MainWindow）
-├── mainwindow.{cpp,h,ui}       主窗口，挂载 8 个顶层页签
+├── mainwindow.{cpp,h,ui}       主窗口，挂载 7 个顶层页签
 ├── CMakeLists.txt              构建脚本（Qt6 + RTKLIB）
 ├── package.ps1                 一键打包脚本
 ├── res/                        图标资源（app.ico / app.png / icons.qrc / app_icon.rc）
@@ -73,11 +72,13 @@ forensen_combnitation/
 │
 └── modules/                    业务模块（每个模块自包含）
     ├── ntrip/                  NTRIP 拉取 / 数据池 / 多目标转发
-    ├── commtool/               串口助手 + AT 指令 + 实时解析
-    ├── simulator/              PPS 与数据流模拟
+    ├── commtool/               串口助手 + AT 指令 + 实时解析 + 附加功能（OTA升级）
+    ├── normalfunction/         常用工具（超达投影 / Allan / 6+12 / 拉温 / 模拟器）
+    │   └── simulator/          PPS 与数据流模拟
     ├── parse/                  离线协议解析
     ├── analysis/               数据分析（原始 / 对比）
-    └── ota/                    OTA 固件升级
+    ├── ota/                    OTA 固件升级
+    └── can/                    CAN 通讯
 ```
 
 ---
@@ -158,7 +159,7 @@ cmake --build build/release --config Release -- -j 15
 |---|---|
 | 数据解析 | `modules/parse/架构说明.md` |
 | 数据分析 | `modules/analysis/架构说明.md` |
-| 数据模拟 | `modules/simulator/README.md` |
+| 数据模拟 | `modules/normalfunction/simulator/README.md` |
 | OTA 升级 | `modules/ota/架构说明.md` |
 | 串口助手 / 实时解析 | `modules/commtool/架构说明.md` |
 | NTRIP 转发 | `modules/ntrip/架构说明.md` |

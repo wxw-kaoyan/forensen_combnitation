@@ -89,7 +89,19 @@ bool OtaWorker::openTransport(int baud)
     m_connected = false;
     m_transportError.clear();
 
+    if (m_cfg.transport == Transport::Can || m_cfg.transport == Transport::CanFd) {
+        // 复用宿主（CAN通讯页面）已打开的 PCAN 通道：连接状态由宿主保证
+        if (m_cfg.useExternalCan) {
+            m_connected = true;
+            return true;
+        }
+    }
     if (m_cfg.transport == Transport::Serial) {
+        // 复用宿主（串口助手主界面）已建立的串口连接：连接状态由宿主保证
+        if (m_cfg.useExternalSerial) {
+            m_connected = true;
+            return true;
+        }
         if (m_cfg.port.isEmpty()) {
             m_transportError = QStringLiteral("未选择串口");
             return false;
@@ -143,7 +155,9 @@ void OtaWorker::tx(const QByteArray &frame)
     emit logMessage(QStringLiteral("[TX] %1 字节: %2")
                         .arg(frame.size())
                         .arg(hexAsciiDump(frame, 48)));
-    if (m_serial)
+    if (m_cfg.useExternalSerial)
+        emit serialTxRequested(frame);
+    else if (m_serial)
         m_serial->send(frame);
     else if (m_can)
         canSend(frame);
@@ -151,6 +165,10 @@ void OtaWorker::tx(const QByteArray &frame)
 
 bool OtaWorker::setBaud(int baud)
 {
+    if (m_cfg.useExternalSerial) {
+        emit serialBaudRequested(baud);
+        return true;
+    }
     if (!m_serial)
         return false;
     m_serial->setBaudRate(baud);
@@ -388,13 +406,16 @@ int OtaWorker::readQuiet(int timeoutMs, int quietMs)
 
 bool OtaWorker::sendText(const char *text)
 {
-    if (!m_serial)
+    if (!m_serial && !m_cfg.useExternalSerial)
         return false;
     const QByteArray t(text);
     emit logMessage(QStringLiteral("[TX] 文本 %1 字节: %2")
                         .arg(t.size())
                         .arg(hexAsciiDump(t, 48)));
-    m_serial->send(t);
+    if (m_cfg.useExternalSerial)
+        emit serialTxRequested(t);
+    else
+        m_serial->send(t);
     return true;
 }
 
@@ -488,7 +509,7 @@ bool OtaWorker::enterBootloader()
     }
 
     // Bootloader 波特率固定 115200（APP 的波特率可能是 460800 等，进 BL 后要切过去）
-    if (m_serial && m_appBaud != OtaProtocol::kBootBaud) {
+    if ((m_serial || m_cfg.useExternalSerial) && m_appBaud != OtaProtocol::kBootBaud) {
         emit logMessage(QStringLiteral("切换到 Bootloader 固定波特率 %1").arg(OtaProtocol::kBootBaud));
         setBaud(OtaProtocol::kBootBaud);
         if (!sleepMs(50))
@@ -686,8 +707,12 @@ void OtaWorker::runSerialUpgrade()
                  m_transportError.isEmpty() ? QStringLiteral("超时") : m_transportError));
         return;
     }
-    emit logMessage(QStringLiteral("串口 %1 已打开（波特率 %2）")
-                        .arg(m_cfg.port).arg(m_appBaud));
+    if (m_cfg.useExternalSerial)
+        emit logMessage(QStringLiteral("使用主界面串口连接 %1（波特率 %2）")
+                            .arg(m_cfg.port).arg(m_appBaud));
+    else
+        emit logMessage(QStringLiteral("串口 %1 已打开（波特率 %2）")
+                            .arg(m_cfg.port).arg(m_appBaud));
 
     // ── 2. 进入 Bootloader 并同步 ──
     emit phaseChanged(Phase::Resetting, QStringLiteral("发送进入指令，进入 Bootloader..."));
@@ -834,12 +859,17 @@ void OtaWorker::runConnectTest()
 
 void OtaWorker::canSendRaw(quint32 id, const QByteArray &data, bool extended)
 {
-    if (!m_can)
+    if (!m_can && !m_cfg.useExternalCan)
         return;
     // 经典 CAN：8 字节/帧；CANFD：64 字节/帧（末帧由 PcanConnection 按 DLC 补齐）
     const int maxChunk = (m_cfg.transport == Transport::CanFd) ? 64 : 8;
-    for (int off = 0; off < data.size(); off += maxChunk)
-        m_can->send(id, data.mid(off, maxChunk), extended);
+    for (int off = 0; off < data.size(); off += maxChunk) {
+        const QByteArray chunk = data.mid(off, maxChunk);
+        if (m_cfg.useExternalCan)
+            emit canTxRequested(id, chunk, extended);
+        else
+            m_can->send(id, chunk, extended);
+    }
 }
 
 void OtaWorker::canSend(const QByteArray &payload)
@@ -1044,7 +1074,7 @@ bool OtaWorker::canReboot()
 
 bool OtaWorker::canScanNodes()
 {
-    if (!m_can)
+    if (!m_can && !m_cfg.useExternalCan)
         return false;
     emit logMessage(QStringLiteral("[CANFD] 广播扫描 A3 子节点（TX=0x%1, RX=0x%2，扩展帧）")
                         .arg(OtaProtocol::kCanFdScanTxId, 0, 16)
@@ -1240,7 +1270,11 @@ void OtaWorker::runCanUpgrade()
                  m_transportError.isEmpty() ? QStringLiteral("超时") : m_transportError));
         return;
     }
-    if (isFd) {
+    if (m_cfg.useExternalCan) {
+        emit logMessage(QStringLiteral("%1 升级复用 CAN通讯页面已连接通道（txId=0x%2, rxId=0x%3）")
+                            .arg(isFd ? QStringLiteral("CANFD") : QStringLiteral("CAN"))
+                            .arg(m_cfg.canTxId, 0, 16).arg(m_cfg.canRxId, 0, 16));
+    } else if (isFd) {
         emit logMessage(QStringLiteral("CANFD 通道已打开（channel=%1, bitrate=%2, txId=0x%3, rxId=0x%4）")
                             .arg(m_cfg.canChannel)
                             .arg(m_cfg.canFdBitrate.isEmpty()

@@ -1,8 +1,8 @@
 #ifndef SIM_PROTOCOL_GPRMC_H
 #define SIM_PROTOCOL_GPRMC_H
 
-#include "modules/simulator/simprotocol.h"
-#include "modules/simulator/encoders/nmeaencoder.h"
+#include "modules/normalfunction/simulator/simprotocol.h"
+#include "modules/normalfunction/simulator/encoders/nmeaencoder.h"
 
 // $GPRMC —— 推荐最小定位信息（NMEA 文本）
 class Gprmc : public SimProtocol

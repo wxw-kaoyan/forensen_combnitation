@@ -1,4 +1,4 @@
-#include "modules/simulator/encoders/aa55encoder.h"
+#include "modules/normalfunction/simulator/encoders/aa55encoder.h"
 
 // 与 FrameParser::computeCrc32 一致：IEEE 802.3，初值=1，最终不取反
 uint32_t Aa55Encoder::crc32(const QByteArray &data)

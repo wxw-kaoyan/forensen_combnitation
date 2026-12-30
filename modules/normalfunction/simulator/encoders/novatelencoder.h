@@ -4,7 +4,7 @@
 #include <QByteArray>
 #include <cstdint>
 
-#include "modules/simulator/simclock.h"
+#include "modules/normalfunction/simulator/simclock.h"
 
 // NovAtel OEM 二进制日志编码器：AA 44 12 头 + 28 字节 header + payload + CRC32
 class NovatelEncoder

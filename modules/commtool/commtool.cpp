@@ -220,6 +220,8 @@ void CommTool::onConnectClicked()
         destroyConnection();
         m_serialConn = new SerialConnection; // 无父对象，稍后移入线程
         m_serialConn->moveToThread(m_connThread);
+        m_serialPortName = portName;
+        m_serialBaud = m_ui->baudComboBox->currentText().toInt();
 
         connect(m_serialConn, &SerialConnection::connected, this, [this, portName]() {
             appendRecvText(QStringLiteral("[系统] 串口 %1 已打开 @%2\n")
@@ -233,6 +235,7 @@ void CommTool::onConnectClicked()
         });
         connect(m_serialConn, &SerialConnection::dataReceived, this, [this](const QByteArray &data) {
             appendRecvData(data);
+            emit mainSerialData(data);
         });
         connect(m_serialConn, &SerialConnection::errorOccurred, this, [this](const QString &msg) {
             appendRecvText(QStringLiteral("[错误] %1\n").arg(msg));
@@ -318,6 +321,7 @@ void CommTool::destroyConnection()
         m_ui->toolConnectButton->setStyleSheet(kConnectStyle);
         m_ui->connectionModeComboBox->setEnabled(true);
     }
+    emit mainConnectionChanged();
 }
 
 void CommTool::setConnected(bool connected)
@@ -326,12 +330,71 @@ void CommTool::setConnected(bool connected)
     m_ui->toolConnectButton->setText(connected ? QStringLiteral("断开") : QStringLiteral("连接"));
     m_ui->toolConnectButton->setStyleSheet(connected ? kDisconnectStyle : kConnectStyle);
     m_ui->connectionModeComboBox->setEnabled(!connected);
+    emit mainConnectionChanged();
+}
+
+// ==================== OTA 复用主串口连接 ====================
+
+bool CommTool::isSerialConnected() const
+{
+    return m_connected && m_serialConn != nullptr;
+}
+
+bool CommTool::isTcpConnected() const
+{
+    return m_connected && m_tcpConn != nullptr;
+}
+
+QString CommTool::mainSerialPortName() const
+{
+    return m_serialPortName;
+}
+
+int CommTool::mainSerialBaud() const
+{
+    return m_serialBaud;
+}
+
+void CommTool::otaSendSerial(const QByteArray &data)
+{
+    if (!m_serialConn)
+        return;
+    QMetaObject::invokeMethod(m_serialConn, &SerialConnection::send,
+                              Qt::QueuedConnection, data);
+}
+
+void CommTool::otaSetSerialBaud(int baud)
+{
+    if (!m_serialConn || baud <= 0)
+        return;
+    SerialConnection *conn = m_serialConn;
+    // 先等发送缓冲写完再切波特率，避免尾字节卡在半途
+    QMetaObject::invokeMethod(conn, [conn, baud]() {
+        conn->drainTx(500);
+        conn->setBaudRate(baud);
+    }, Qt::QueuedConnection);
+}
+
+void CommTool::setOtaBusy(bool busy)
+{
+    m_otaBusy = busy;
+    m_ui->connectionModeGroupBox->setEnabled(!busy);
+    m_ui->commSendFrame->setEnabled(!busy);
+    if (m_serialConn) {
+        QMetaObject::invokeMethod(m_serialConn, &SerialConnection::setImmediateEmit,
+                                  Qt::QueuedConnection,
+                                  busy ? true : (m_parsing && m_ui->realtimeParsePanel->frameByFrame()));
+    }
 }
 
 // ==================== 发送 ====================
 
 void CommTool::sendRawData(const QByteArray &data)
 {
+    if (m_otaBusy) {
+        appendRecvText(QStringLiteral("[提示] OTA 操作进行中，已屏蔽手动发送\n"));
+        return;
+    }
     if (m_tcpConn) {
         bool ok = QMetaObject::invokeMethod(m_tcpConn, &TcpConnection::send, Qt::QueuedConnection, data);
         if (!ok)
@@ -428,7 +491,8 @@ void CommTool::onParseToggled(bool enabled)
     if (m_serialConn) {
         QMetaObject::invokeMethod(m_serialConn, &SerialConnection::setImmediateEmit,
                                   Qt::QueuedConnection,
-                                  enabled && m_ui->realtimeParsePanel->frameByFrame());
+                                  m_otaBusy ? true
+                                            : (enabled && m_ui->realtimeParsePanel->frameByFrame()));
     }
 }
 

@@ -5,6 +5,7 @@
 #include "modules/normalfunction/allan/allanpanel.h"
 #include "modules/normalfunction/calib612/calib612panel.h"
 #include "modules/normalfunction/tempdrift/tempdriftpanel.h"
+#include "modules/normalfunction/simulator/simulatorpanel.h"
 #include "ui_mainwindow.h"
 
 #include <QPushButton>
@@ -87,6 +88,12 @@ NormalFunctionModule::NormalFunctionModule(Ui::MainWindow *ui, QObject *parent)
                 QStringLiteral("温度循环数据 → 平滑/峰峰值/标准差 + 保温平台 + 温度特性曲线"));
             navRow->insertWidget(pos + 2, tempBtn);
             connect(tempBtn, &QPushButton::clicked, this, &NormalFunctionModule::openTempDrift);
+
+            auto *simBtn = makeToolButton(
+                QStringLiteral("PPS数据模拟"),
+                QStringLiteral("双串口输出 PPS 脉冲 + GNSS 协议数据流（NMEA / NovAtel / AA55）"));
+            navRow->insertWidget(pos + 3, simBtn);
+            connect(simBtn, &QPushButton::clicked, this, &NormalFunctionModule::openSimulator);
         }
     }
 
@@ -180,5 +187,17 @@ void NormalFunctionModule::openTempDrift()
         m_tempPanel->show();
         m_tempPanel->raise();
         m_tempPanel->activateWindow();
+    }
+}
+
+void NormalFunctionModule::openSimulator()
+{
+    if (!m_simPanel && m_ui)
+        m_simPanel = new SimulatorPanel(m_ui->centralwidget);
+
+    if (m_simPanel) {
+        m_simPanel->show();
+        m_simPanel->raise();
+        m_simPanel->activateWindow();
     }
 }

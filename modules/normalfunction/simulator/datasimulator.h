@@ -4,7 +4,7 @@
 #include <QList>
 #include <QObject>
 
-#include "modules/simulator/simclock.h"
+#include "modules/normalfunction/simulator/simclock.h"
 
 class QSerialPort;
 class QTimer;

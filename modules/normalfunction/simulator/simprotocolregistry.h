@@ -5,7 +5,7 @@
 #include <QList>
 #include <QString>
 
-#include "modules/simulator/simprotocol.h"
+#include "modules/normalfunction/simulator/simprotocol.h"
 
 // 单个协议工厂：根据 JSON 配置创建对应协议实例，找不到返回 nullptr
 SimProtocol *createSimProtocol(const QJsonObject &cfg);

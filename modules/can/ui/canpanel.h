@@ -8,6 +8,7 @@
 #include <QHash>
 #include <QList>
 #include <memory>
+#include "modules/ota/core/otaworker.h"
 
 class CanRealtimeDecoder;
 class QComboBox;
@@ -20,6 +21,8 @@ class QTableWidget;
 class QTextEdit;
 class QTimer;
 class QThread;
+class QGroupBox;
+class QProgressBar;
 class CanWorker;
 
 // ════════════════════════════════════════════════════════════════
@@ -54,6 +57,14 @@ private slots:
     void onSaveClicked();
     void updateRate();
 
+    // OTA 升级（CAN / CANFD，复用当前 PCAN 连接）
+    void onOtaBrowseFirmware();
+    void onOtaStart();
+    void onOtaCancel();
+    void onOtaLog(const QString &msg);
+    void onOtaPhaseChanged(OtaWorker::Phase phase, const QString &text);
+    void onOtaFinished(bool success, const QString &summary);
+
 private:
     void buildUi();
     void refreshChannelList();
@@ -80,8 +91,11 @@ private:
     void deleteCurrentQuickCommand();
     void flushPendingRows();
     void updateParsedLabel();
+    void updateOtaControls();
+    void updateOtaFirmwareInfo(const QString &path);
 
     // 连接
+    QGroupBox   *m_connGroup    = nullptr;
     QComboBox   *m_channelCombo = nullptr;
     QComboBox   *m_baudCombo    = nullptr;
     QCheckBox   *m_fdCheck       = nullptr;   // CANFD 模式
@@ -92,6 +106,7 @@ private:
     QLabel      *m_driverLabel  = nullptr;
 
     // 发送
+    QGroupBox   *m_txGroup      = nullptr;
     QLineEdit   *m_txIdEdit     = nullptr;
     QComboBox   *m_txTypeCombo  = nullptr;
     QLineEdit   *m_txDataEdit   = nullptr;
@@ -140,6 +155,24 @@ private:
 
     QThread   *m_thread = nullptr;
     CanWorker *m_worker = nullptr;
+
+    // OTA 升级（CAN / CANFD）：复用 m_worker 的 PCAN 连接
+    QLineEdit    *m_otaFwEdit      = nullptr;
+    QPushButton  *m_otaBrowseBtn   = nullptr;
+    QLabel       *m_otaFwInfoLabel = nullptr;
+    QCheckBox    *m_otaAllowNoCrcCheck = nullptr;
+    QCheckBox    *m_otaAutoResetCheck  = nullptr;
+    QCheckBox    *m_otaScanCheck   = nullptr;   // A3 多设备扫描（仅 CANFD）
+    QLineEdit    *m_otaTxIdEdit    = nullptr;
+    QLineEdit    *m_otaRxIdEdit    = nullptr;
+    QCheckBox    *m_otaExtCheck    = nullptr;
+    QPushButton  *m_otaStartBtn    = nullptr;
+    QPushButton  *m_otaCancelBtn   = nullptr;
+    QProgressBar *m_otaProgress    = nullptr;
+    QLabel       *m_otaPhaseLabel  = nullptr;
+    QThread      *m_otaThread      = nullptr;
+    OtaWorker    *m_otaWorker      = nullptr;
+    bool          m_otaRunning     = false;
 
     // 原始帧保存（录制）
     QFile   m_saveFile;

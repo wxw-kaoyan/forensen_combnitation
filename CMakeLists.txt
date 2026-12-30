@@ -110,27 +110,27 @@ qt_add_executable(TASoftware
     modules/commtool/atcmd/atcmdstore.h
     modules/commtool/atcmd/atparamdialog.cpp
     modules/commtool/atcmd/atparamdialog.h
-    modules/simulator/simulatorpanel.cpp
-    modules/simulator/simulatorpanel.h
-    modules/simulator/datasimulator.cpp
-    modules/simulator/datasimulator.h
-    modules/simulator/ppsgenerator.cpp
-    modules/simulator/ppsgenerator.h
-    modules/simulator/simprotocolregistry.cpp
-    modules/simulator/simprotocolregistry.h
-    modules/simulator/simclock.h
-    modules/simulator/simprotocol.h
-    modules/simulator/encoders/aa55encoder.cpp
-    modules/simulator/encoders/aa55encoder.h
-    modules/simulator/encoders/nmeaencoder.cpp
-    modules/simulator/encoders/nmeaencoder.h
-    modules/simulator/encoders/novatelencoder.cpp
-    modules/simulator/encoders/novatelencoder.h
-    modules/simulator/encoders/bytewriter.h
-    modules/simulator/protocols/bestposb.h
-    modules/simulator/protocols/gpgga.h
-    modules/simulator/protocols/gprmc.h
-    modules/simulator/protocols/psrvelb.h
+    modules/normalfunction/simulator/simulatorpanel.cpp
+    modules/normalfunction/simulator/simulatorpanel.h
+    modules/normalfunction/simulator/datasimulator.cpp
+    modules/normalfunction/simulator/datasimulator.h
+    modules/normalfunction/simulator/ppsgenerator.cpp
+    modules/normalfunction/simulator/ppsgenerator.h
+    modules/normalfunction/simulator/simprotocolregistry.cpp
+    modules/normalfunction/simulator/simprotocolregistry.h
+    modules/normalfunction/simulator/simclock.h
+    modules/normalfunction/simulator/simprotocol.h
+    modules/normalfunction/simulator/encoders/aa55encoder.cpp
+    modules/normalfunction/simulator/encoders/aa55encoder.h
+    modules/normalfunction/simulator/encoders/nmeaencoder.cpp
+    modules/normalfunction/simulator/encoders/nmeaencoder.h
+    modules/normalfunction/simulator/encoders/novatelencoder.cpp
+    modules/normalfunction/simulator/encoders/novatelencoder.h
+    modules/normalfunction/simulator/encoders/bytewriter.h
+    modules/normalfunction/simulator/protocols/bestposb.h
+    modules/normalfunction/simulator/protocols/gpgga.h
+    modules/normalfunction/simulator/protocols/gprmc.h
+    modules/normalfunction/simulator/protocols/psrvelb.h
     modules/parse/parser/parserbase.cpp
     modules/parse/parser/parserbase.h
     modules/parse/parser/parserfactory.h

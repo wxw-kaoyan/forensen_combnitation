@@ -5,7 +5,7 @@
 ## 1. 目录结构
 
 ```
-modules/simulator/
+modules/normalfunction/simulator/
 ├── simulatorpanel.h / .cpp     # 模拟面板（UI：串口选择、协议勾选、启停）
 ├── ppsgenerator.h / .cpp      # PPS 发生器（DTR 秒脉冲，QPC 高精度线程，µs 级）
 ├── datasimulator.h / .cpp     # 数据模拟器（按 PPS 节奏驱动协议发帧）

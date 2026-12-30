@@ -909,6 +909,28 @@
                            </item>
                           </layout>
                          </widget>
+                         <widget class="QWidget" name="otaTab">
+                          <attribute name="title">
+                           <string>OTA升级</string>
+                          </attribute>
+                          <layout class="QVBoxLayout" name="verticalLayout_ota">
+                           <property name="spacing">
+                            <number>0</number>
+                           </property>
+                           <property name="leftMargin">
+                            <number>4</number>
+                           </property>
+                           <property name="topMargin">
+                            <number>6</number>
+                           </property>
+                           <property name="rightMargin">
+                            <number>4</number>
+                           </property>
+                           <property name="bottomMargin">
+                            <number>4</number>
+                           </property>
+                          </layout>
+                         </widget>
                         </widget>
                        </item>
                       </layout>
@@ -1433,44 +1455,6 @@ QPushButton:hover { background: #95a5a6; }</string>
           </property>
          </spacer>
         </item>
-       </layout>
-      </widget>
-      <widget class="QWidget" name="simulatorTab">
-       <attribute name="title">
-        <string>PPS数据模拟</string>
-       </attribute>
-       <layout class="QVBoxLayout" name="verticalLayout_simulator">
-        <property name="leftMargin">
-         <number>0</number>
-        </property>
-        <property name="topMargin">
-         <number>0</number>
-        </property>
-        <property name="rightMargin">
-         <number>0</number>
-        </property>
-        <property name="bottomMargin">
-         <number>0</number>
-        </property>
-       </layout>
-      </widget>
-      <widget class="QWidget" name="otaTab">
-       <attribute name="title">
-        <string>OTA升级</string>
-       </attribute>
-       <layout class="QVBoxLayout" name="verticalLayout_ota">
-        <property name="leftMargin">
-         <number>0</number>
-        </property>
-        <property name="topMargin">
-         <number>0</number>
-        </property>
-        <property name="rightMargin">
-         <number>0</number>
-        </property>
-        <property name="bottomMargin">
-         <number>0</number>
-        </property>
        </layout>
       </widget>
       <widget class="QWidget" name="canTab">

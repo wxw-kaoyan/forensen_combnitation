@@ -1,9 +1,9 @@
 #ifndef SIM_PROTOCOL_PSRVELB_H
 #define SIM_PROTOCOL_PSRVELB_H
 
-#include "modules/simulator/simprotocol.h"
-#include "modules/simulator/encoders/novatelencoder.h"
-#include "modules/simulator/encoders/bytewriter.h"
+#include "modules/normalfunction/simulator/simprotocol.h"
+#include "modules/normalfunction/simulator/encoders/novatelencoder.h"
+#include "modules/normalfunction/simulator/encoders/bytewriter.h"
 
 // NovAtel PSRVELB —— 伪距/载波速度（message ID = 100）
 class Psrvelb : public SimProtocol
