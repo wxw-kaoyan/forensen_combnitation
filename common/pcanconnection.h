@@ -75,6 +75,7 @@ private:
     bool    m_connected    = false;
     bool    m_fdMode       = false;  // 当前是否为 CANFD 模式
     int     m_lastBusState = 0;      // 上次总线状态（状态变化才提示，避免刷屏）
+    quint64 m_overrunCount = 0;      // 接收溢出累计次数（驱动只报溢出事件，无法得知丢了多少帧）
 };
 
 #endif // PCANCONNECTION_H

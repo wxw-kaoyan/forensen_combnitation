@@ -16,10 +16,6 @@ namespace {
 
 constexpr int kConnectWaitMs       = 8000;   // 打开链路等待
 constexpr int kPostRebootWaitMs    = 3000;   // 重启后等待 APP 启动
-constexpr int kSetNoTimeoutMs      = 10000;  // AT+SETNO 压停数据流的整体超时
-constexpr int kSetNoQuietMs        = 300;    // 每轮 AT+SETNO 后等待安静的时长
-constexpr int kSetYesCount         = 3;      // AT+SETYES 发送次数
-constexpr int kSetYesIntervalMs    = 100;
 constexpr int kForsenseWindowCount = 40;     // 盲发停留指令覆盖软复位窗口的次数
 constexpr int kForsenseIntervalMs  = 50;
 constexpr int kForsenseSyncRetries = 20;     // 未同步时的兜底等待轮次
@@ -143,6 +139,10 @@ void OtaWorker::closeTransport()
 
 void OtaWorker::tx(const QByteArray &frame)
 {
+    // 交互过程打印：每次下发都记一条（hex + 可打印字符）
+    emit logMessage(QStringLiteral("[TX] %1 字节: %2")
+                        .arg(frame.size())
+                        .arg(hexAsciiDump(frame, 48)));
     if (m_serial)
         m_serial->send(frame);
     else if (m_can)
@@ -159,6 +159,10 @@ bool OtaWorker::setBaud(int baud)
 
 void OtaWorker::onTransportData(const QByteArray &data)
 {
+    // 交互过程打印：每次收到的数据都记一条（hex + 可打印字符）
+    emit logMessage(QStringLiteral("[RX] %1 字节: %2")
+                        .arg(data.size())
+                        .arg(hexAsciiDump(data, 48)));
     m_rawBuf.append(data);
     for (char c : data)
         feedRxByte(static_cast<uint8_t>(c));
@@ -386,14 +390,17 @@ bool OtaWorker::sendText(const char *text)
 {
     if (!m_serial)
         return false;
-    m_serial->send(QByteArray(text));
+    const QByteArray t(text);
+    emit logMessage(QStringLiteral("[TX] 文本 %1 字节: %2")
+                        .arg(t.size())
+                        .arg(hexAsciiDump(t, 48)));
+    m_serial->send(t);
     return true;
 }
 
 void OtaWorker::resetSession()
 {
     m_appBaud  = (m_cfg.appBaud > 0) ? m_cfg.appBaud : OtaProtocol::kBootBaud;
-    m_setNoOk  = false;
     m_versionBuf.clear();
     m_rawBuf.clear();
 }
@@ -407,56 +414,12 @@ void OtaWorker::fail(const QString &reason)
 }
 
 // ═══════════════════════════════════════════════════
-//  AT 通道与版本读取
+//  版本读取（仅 UI「读取版本」按钮用，直接发 AT+VERSION）
 // ═══════════════════════════════════════════════════
-
-// 连续发 AT+SETNO 让设备停止主动输出，直到串口安静
-bool OtaWorker::atPrepareChannel()
-{
-    const qint64 deadline = nowMs() + kSetNoTimeoutMs;
-    while (nowMs() < deadline) {
-        if (m_cancel.load())
-            return false;
-
-        if (!sendText(OtaProtocol::kCmdSetNo))
-            return false;
-        readQuiet(kSetNoQuietMs, kQuietBreakMs);
-        if (m_rawBuf.isEmpty())
-            return true;
-
-        // 设备对 SETNO 的应答（"OK\r\n"）也会被读到，不能把它误判成"还在输出"。
-        // 判定：全部由可打印 ASCII / \r\n 组成且包含 "OK"，视为 SETNO 应答 = 通道已安静；
-        // 只有读到非应答数据（设备主动上报的二进制帧）才算没压停。
-        bool onlyAtReply = true;
-        for (char c : m_rawBuf) {
-            const unsigned char ch = static_cast<unsigned char>(c);
-            if (ch == '\r' || ch == '\n' || (ch >= 0x20 && ch <= 0x7E))
-                continue;
-            onlyAtReply = false;
-            break;
-        }
-        if (onlyAtReply && m_rawBuf.contains("OK"))
-            return true;
-
-        emit logMessage(QStringLiteral("[警告] AT+SETNO 后串口仍有 %1 字节数据输出，继续重发 | 前 %2 字节: %3")
-                            .arg(m_rawBuf.size())
-                            .arg(qMin(m_rawBuf.size(), 32))
-                            .arg(hexAsciiDump(m_rawBuf)));
-    }
-    return false;
-}
 
 bool OtaWorker::readVersionInternal(int windowMs, QString *out)
 {
     m_versionBuf.clear();
-
-    // 先让设备停止主动输出，确认串口安静后再读版本
-    if (!atPrepareChannel()) {
-        m_setNoOk = false;
-        emit logMessage(QStringLiteral("[错误] AT+SETNO 后串口仍有数据输出，无法读取版本"));
-        return false;
-    }
-    m_setNoOk = true;
 
     if (!sendText(OtaProtocol::kCmdVersion))
         return false;
@@ -490,23 +453,46 @@ bool OtaWorker::doSync(int timeoutMs)
     return getSyncAck(timeoutMs);
 }
 
-// 进 BL：发进 BL 指令 → 盲发停留指令覆盖软复位窗口 → 同步（波特率由用户指定）
+// 进 BL：按 APP 波特率发进 BL 指令 → 切到 Bootloader 固定波特率 115200
+//       → 盲发停留指令覆盖软复位窗口 → 同步
 bool OtaWorker::enterBootloader()
 {
     if (m_cfg.autoReset) {
         emit logMessage(QStringLiteral("使用串口波特率 %1 发送进入 bootloader 指令").arg(m_appBaud));
+        // 按研发侧上位机升级顺序：0x78 前置指令 ×4 → 0x88BB（参数 A）×4 → 0x88BB（参数 B）×4
+        // 新固件（如 72241752）必须先收到 0x78 才会响应 0x88BB 复位进 BL
+        const QByteArray pre = OtaProtocol::buildEnterPreCmd();
+        for (int i = 0; i < 4; ++i) {
+            tx(pre);
+            if (!sleepMs(20))
+                return false;
+        }
         const QByteArray enter = OtaProtocol::buildEnterBootCmd();
-        for (int i = 0; i < 3; ++i) {
+        const QByteArray enterAlt = OtaProtocol::buildEnterBootCmdAlt();
+        for (int i = 0; i < 4; ++i) {
             tx(enter);
             if (!sleepMs(20))
                 return false;
         }
+        for (int i = 0; i < 4; ++i) {
+            tx(enterAlt);
+            if (!sleepMs(20))
+                return false;
+        }
         if (m_serial)
-            m_serial->drainTx(500);   // 等 3 帧全部发出
-        if (!sleepMs(100))
+            m_serial->drainTx(500);   // 等 12 帧全部发出
+        if (!sleepMs(1000))           // 给设备复位进 BL 的时间（实测约 1s）
             return false;
     } else {
         emit logMessage(QStringLiteral("手动模式：请确认设备已进入 Bootloader"));
+    }
+
+    // Bootloader 波特率固定 115200（APP 的波特率可能是 460800 等，进 BL 后要切过去）
+    if (m_serial && m_appBaud != OtaProtocol::kBootBaud) {
+        emit logMessage(QStringLiteral("切换到 Bootloader 固定波特率 %1").arg(OtaProtocol::kBootBaud));
+        setBaud(OtaProtocol::kBootBaud);
+        if (!sleepMs(50))
+            return false;
     }
 
     if (m_cfg.autoReset) {
@@ -524,7 +510,7 @@ bool OtaWorker::enterBootloader()
     }
 
     // 继续盲发停留指令等待，保留手动断电再上电的机会
-    emit logMessage(QStringLiteral("未同步到 bootloader，继续在 %1 bps 等待").arg(m_appBaud));
+    emit logMessage(QStringLiteral("未同步到 bootloader，继续在 %1 bps 等待").arg(OtaProtocol::kBootBaud));
     for (int i = 0; i < kForsenseWindowCount; ++i) {
         if (!sendText(OtaProtocol::kCmdStay))
             return false;
@@ -692,16 +678,6 @@ void OtaWorker::runSerialUpgrade()
     }
     emit logMessage(QStringLiteral("固件：%1，大小 %2 字节，文件名 CRC=%3")
                         .arg(fileName).arg(fw.size()).arg(expectCrc));
-    QString crcErr;
-    const uint32_t localCrc = OtaProtocol::crc32File(m_cfg.firmwarePath, &crcErr);
-    if (localCrc != 0) {
-        emit logMessage(QStringLiteral("本地计算 CRC=%1%2")
-                            .arg(localCrc)
-                            .arg(localCrc == expectCrc ? QStringLiteral("（与文件名一致）")
-                                                       : QStringLiteral("（⚠ 与文件名不一致！）")));
-    } else if (!crcErr.isEmpty()) {
-        emit logMessage(QStringLiteral("本地 CRC 计算失败：%1").arg(crcErr));
-    }
 
     // ── 1. 连接链路 ──
     emit phaseChanged(Phase::Connecting, QStringLiteral("连接设备..."));
@@ -713,17 +689,7 @@ void OtaWorker::runSerialUpgrade()
     emit logMessage(QStringLiteral("串口 %1 已打开（波特率 %2）")
                         .arg(m_cfg.port).arg(m_appBaud));
 
-    // ── 2. 读升级前版本 ──
-    emit logMessage(QStringLiteral("[1/5] 读取升级前版本"));
-    emit logMessage(QStringLiteral("读取升级前 IMU 版本"));
-    readVersionInternal(600, nullptr);
-    // SETNO 没压停数据流就发进 BL 指令必然被淹没，直接判失败
-    if (!m_setNoOk) {
-        fail(QStringLiteral("AT+SETNO 未压停数据流，进 bootloader 指令会被淹没，已放弃本轮升级"));
-        return;
-    }
-
-    // ── 3. 进入 Bootloader 并同步 ──
+    // ── 2. 进入 Bootloader 并同步 ──
     emit phaseChanged(Phase::Resetting, QStringLiteral("发送进入指令，进入 Bootloader..."));
     emit phaseChanged(Phase::Handshaking, QStringLiteral("与 Bootloader 握手..."));
     if (!enterBootloader()) {
@@ -731,7 +697,7 @@ void OtaWorker::runSerialUpgrade()
         return;
     }
 
-    // ── 4. 擦除 → 烧写 → 校验（仅 CRC 不一致才整轮重试）──
+    // ── 3. 擦除 → 烧写 → 校验（仅 CRC 不一致才整轮重试）──
     bool ok = false;
     for (int round = 1; round <= kUpgradeRounds; ++round) {
         if (m_cancel.load()) { fail(QStringLiteral("已取消")); return; }
@@ -745,7 +711,7 @@ void OtaWorker::runSerialUpgrade()
         }
 
         emit phaseChanged(Phase::Erasing, QStringLiteral("擦除 Flash..."));
-        emit logMessage(QStringLiteral("[2/5] 擦除 APP 区域"));
+        emit logMessage(QStringLiteral("[1/4] 擦除 APP 区域"));
         if (!eraseChip()) {
             fail(QStringLiteral("擦除失败，已停止升级"));
             return;
@@ -753,7 +719,7 @@ void OtaWorker::runSerialUpgrade()
 
         emit phaseChanged(Phase::Programming, QStringLiteral("烧写固件..."));
         emit progress(0);
-        emit logMessage(QStringLiteral("[3/5] 写入固件"));
+        emit logMessage(QStringLiteral("[2/4] 写入固件"));
         if (!programFirmware(fw)) {
             fail(QStringLiteral("烧写中断，已停止升级；设备 APP 可能已不完整"));
             return;
@@ -761,11 +727,11 @@ void OtaWorker::runSerialUpgrade()
 
         emit phaseChanged(Phase::Verifying, QStringLiteral("CRC 校验..."));
         if (expectCrc == 0) {
-            emit logMessage(QStringLiteral("[4/5] 固件无 #CRC 标识，跳过 CRC 校验"));
+            emit logMessage(QStringLiteral("[3/4] 固件无 #CRC 标识，跳过 CRC 校验"));
             ok = true;
             break;
         }
-        emit logMessage(QStringLiteral("[4/5] CRC 校验"));
+        emit logMessage(QStringLiteral("[3/4] CRC 校验"));
         const CrcCheck rc = verifyCrc(expectCrc);
         if (rc != CrcCheck::Ok) {
             if (rc == CrcCheck::Mismatch) {
@@ -785,32 +751,16 @@ void OtaWorker::runSerialUpgrade()
         return;
     }
 
-    // ── 5. 重启与收尾（成功以 CRC 为准，读版本只作参考）──
+    // ── 4. 重启与收尾（成功以 CRC 为准）──
     if (!sleepMs(20)) { fail(QStringLiteral("已取消")); return; }
     emit progress(100);
 
     emit phaseChanged(Phase::Rebooting, QStringLiteral("重启设备..."));
-    emit logMessage(QStringLiteral("[5/5] 发送重启指令，让设备运行新 APP"));
+    emit logMessage(QStringLiteral("[4/4] 发送重启指令，让设备运行新 APP"));
     rebootDevice();
 
     emit logMessage(QStringLiteral("等待设备运行新 APP（%1 秒）...").arg(kPostRebootWaitMs / 1000));
     if (!sleepMs(kPostRebootWaitMs)) { fail(QStringLiteral("已取消")); return; }
-
-    setBaud(m_appBaud);
-    emit logMessage(QStringLiteral("读取升级后 IMU 版本"));
-    QString ver;
-    readVersionInternal(600, &ver);
-    if (ver.trimmed().isEmpty())
-        emit logMessage(QStringLiteral("[警告] 未能读到升级后的版本（不影响升级结果）"));
-
-    // 恢复设备主动输出（多发几次确保设备收到）
-    emit logMessage(QStringLiteral("发送 AT+SETYES 恢复数据输出"));
-    for (int i = 0; i < kSetYesCount; ++i) {
-        if (!sendText(OtaProtocol::kCmdSetYes))
-            break;
-        if (i + 1 < kSetYesCount && !sleepMs(kSetYesIntervalMs))
-            break;
-    }
 
     closeTransport();
     emit phaseChanged(Phase::Done, QStringLiteral("升级成功"));
@@ -846,6 +796,36 @@ void OtaWorker::runReadVersionOnly()
     emit phaseChanged(Phase::Done, QStringLiteral("版本读取完成"));
     emit logMessage(QStringLiteral("===== ✓ 版本读取完成 ====="));
     emit finished(true, QStringLiteral("版本：%1").arg(ver.trimmed()));
+}
+
+// 连接串口并实时打印收到的数据（OTA 面板「连接」按钮）：
+// 只打开串口、不改设备状态，持续把收到的每批数据显示到日志，直到用户点「断开」
+void OtaWorker::runConnectTest()
+{
+    resetSession();
+
+    emit logMessage(QStringLiteral("===== 连接串口（实时查看设备输出）====="));
+    emit phaseChanged(Phase::Connecting, QStringLiteral("连接设备..."));
+    if (!openTransport(m_appBaud) || !waitConnected(kConnectWaitMs) || !m_connected) {
+        fail(QStringLiteral("连接失败：%1").arg(
+                 m_transportError.isEmpty() ? QStringLiteral("超时") : m_transportError));
+        return;
+    }
+    emit logMessage(QStringLiteral("串口 %1 已打开（波特率 %2），实时显示收到的数据；点「断开」结束")
+                        .arg(m_cfg.port).arg(m_appBaud));
+    emit phaseChanged(Phase::Done, QStringLiteral("已连接，正在显示设备输出"));
+
+    while (!m_cancel.load()) {
+        // 交还事件循环 200ms 处理数据接收（onTransportData 会逐批打印 [RX]）
+        waitEvent(200, [] { return false; });
+        if (!m_transportError.isEmpty())
+            break;
+    }
+
+    closeTransport();
+    emit logMessage(QStringLiteral("===== 串口已断开 ====="));
+    emit phaseChanged(Phase::Idle, QStringLiteral("已断开"));
+    emit finished(true, QStringLiteral("串口已断开"));
 }
 
 // ═══════════════════════════════════════════════════
@@ -1344,6 +1324,10 @@ void OtaWorker::start()
 
     emit progress(0);
 
+    if (m_cfg.connectOnly) {
+        runConnectTest();
+        return;
+    }
     if (m_cfg.versionOnly) {
         runReadVersionOnly();
         return;

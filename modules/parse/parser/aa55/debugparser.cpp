@@ -55,15 +55,15 @@ QString DebugParser::csvHeaderFor(ProtocolID pid)
             "北向速度(m/s),东向速度(m/s),地向速度(m/s),纬度(deg),经度(deg),高度(m)\n");
     case ProtocolID::Debug_GPS:
         return QStringLiteral(
-            "周内毫秒,GPS周,PPS触发时刻(ms),接收时刻(ms),定位类型,解算星数,多频星数,"
+            "周内毫秒,GPS周,PPS触发时刻(us),接收时刻(ms),定位类型,解算星数,多系统星数,"
             "纬度(deg),经度(deg),高度(m),北向速度(m/s),东向速度(m/s),地向速度(m/s),"
-            "地速(m/s),运动航向(deg),水平位置精度,垂直位置精度,水平速度精度,垂直速度精度,差分龄期\n");
+            "地速(m/s),运动航向(deg),水平位置精度(cm),垂直位置精度(cm),水平速度精度(cm/s),垂直速度精度(cm/s),差分龄期\n");
     case ProtocolID::Debug_DRTK:
         return QStringLiteral(
             "周内毫秒,定位类型,航向(deg),航向标准差(deg),俯仰(deg),俯仰标准差(deg),基线长度,星数\n");
     case ProtocolID::Debug_OD:
         return QStringLiteral(
-            "周内毫秒,前左轮速(cm/s),前右轮速(cm/s),后左轮速(cm/s),后右轮速(cm/s),挡位,转向角\n");
+            "周内毫秒,前左轮速(cm/s),前右轮速(cm/s),后左轮速(cm/s),后右轮速(cm/s),挡位,方向盘转角\n");
     case ProtocolID::Debug_KF: {
         QString h;
         QTextStream s(&h);
@@ -77,12 +77,12 @@ QString DebugParser::csvHeaderFor(ProtocolID pid)
         for (int i = 0; i < 3;  ++i) s << "加表零偏" << i << "(mg),";
         for (int i = 0; i < 3;  ++i) s << "速度新息" << i << ',';   // NED 北东地 (m/s)，0x52 GNSS 速度新息
         for (int i = 0; i < 3;  ++i) s << "位置新息" << i << ',';   // NED 北东地 (m)，0x52 GNSS 位置新息
-        s << "里程计刻度系数,安装俯仰角(deg),安装偏航角(deg),时间残差(s),任务周期,CPU占用,";
+        s << "里程计刻度系数,安装俯仰角(deg),安装航向角(deg),算法耗时,任务周期,CPU占用率,";
         for (int i = 0; i < 3;  ++i) s << "位置量测噪声" << i << ',';
         for (int i = 0; i < 3;  ++i) s << "速度量测噪声" << i << ',';
         for (int i = 0; i < 3;  ++i) s << "零偏量测噪声" << i << ',';
-        for (int i = 0; i < 3;  ++i) s << "预留" << i << ',';
-        s << "预留3\n";
+        s << "陀螺Z标度因数,杆臂估计X(mm),杆臂估计Y(mm),杆臂估计Z(mm),杆臂精度(mm),"
+             "导航状态,rtk_status,vel_status,预留\n";
         return h;
     }
     case ProtocolID::Debug_Param:
@@ -195,7 +195,7 @@ QString DebugParser::formatFrameFor(ProtocolID pid, const ParsedFrame &f)
         const auto &d = f.debugGps;
         c << QString::number(d.itow)
           << QString::number(d.week_num)
-          << QString::number(d.pps_time_ms)
+          << QString::number(d.pps_time_us)
           << QString::number(d.revc_time_ms)
           << QString::number(d.fixtype)
           << QString::number(d.numSV)
@@ -236,11 +236,15 @@ QString DebugParser::formatFrameFor(ProtocolID pid, const ParsedFrame &f)
         c << QString::number(d.od_k)
           << QString::number(d.inst_pitch / 1000.0, 'f', 3)
           << QString::number(d.inst_yaw   / 1000.0, 'f', 3)
-          << QString::number(d.time_residual, 'f', 6) << QString::number(d.task_period) << QString::number(d.cpu_usage);
+          << QString::number(d.time_consume, 'f', 6) << QString::number(d.task_period) << QString::number(d.cpu_usage);
         for (int i = 0; i < 3; ++i) c << QString::number(d.RK_p[i]);
         for (int i = 0; i < 3; ++i) c << QString::number(d.Rk_v[i]);
         for (int i = 0; i < 3; ++i) c << QString::number(d.Rk_b[i]);
-        for (int i = 0; i < 4; ++i) c << QString::number(d.rev[i]);
+        c << QString::number(d.gzscale, 'f', 6);
+        for (int i = 0; i < 3; ++i) c << QString::number(d.lever_arm_est[i]);
+        c << QString::number(d.lever_armaccuracy)
+          << QString::number(d.nav_status)
+          << QString::number(d.rev[0]) << QString::number(d.rev[1]) << QString::number(d.rev[2]);
         break;
     }
     case ProtocolID::Debug_Param: {

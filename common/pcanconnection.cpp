@@ -1,6 +1,7 @@
 #include "pcanconnection.h"
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QLibrary>
 #include <QTimer>
 #include <cstring>
@@ -453,8 +454,21 @@ void PcanConnection::send(quint32 id, const QByteArray &data, bool extended)
 
 void PcanConnection::onPollTimer()
 {
-    // 单次最多排空 128 帧，防止高总线负载占死工作线程
-    for (int i = 0; i < 128; ++i) {
+    // 自适应排空：队列空立即退出；持续高负载时最多占用 5 ms（且单次不超过 4096 帧）
+    // 即让出工作线程，避免同线程的发送/定时器事件被饿死（OTA 与 CAN 面板共用本类）。
+    // 不使用固定"每次 128 帧"上限：Windows 定时器实际约 15.6ms 一响，固定 128 帧
+    // 相当于 ~8.2k 帧/s 的天花板，1 Mbit/s 满负载或 CANFD 下驱动队列会积压溢出丢帧。
+    constexpr int    kMaxFramesPerTick = 4096;
+    constexpr qint64 kMaxDrainMs       = 5;
+    constexpr int    kMaxErrorLoop     = 32;   // 连续非空状态上限，防异常状态空转
+
+    QElapsedTimer elapsed;
+    elapsed.start();
+    int frames    = 0;
+    int errorLoop = 0;
+
+    while (frames < kMaxFramesPerTick
+           && (frames == 0 || elapsed.elapsed() < kMaxDrainMs)) {
         quint32  st      = PCAN_ERROR_OK;
         quint32  id      = 0;
         quint8   msgType = 0;
@@ -488,6 +502,8 @@ void PcanConnection::onPollTimer()
         }
 
         if (st == PCAN_ERROR_OK) {
+            ++frames;
+            errorLoop = 0;
             emit frameReceived(id, data, msgType, tsUs);
             continue;
         }
@@ -506,8 +522,13 @@ void PcanConnection::onPollTimer()
             break;
         }
         if (st & (PCAN_ERROR_OVERRUN | PCAN_ERROR_QOVERRUN)) {
-            emit logMessage(QStringLiteral("PCAN 接收溢出：%1").arg(statusText(st)));
-            break;
+            // 驱动只报溢出事件、不给丢失帧数：累计次数并提示，继续把队列里剩余帧排空
+            ++m_overrunCount;
+            emit logMessage(QStringLiteral("PCAN 接收溢出（第 %1 次）：%2，期间可能有帧丢失")
+                                .arg(m_overrunCount).arg(statusText(st)));
+            if (++errorLoop > kMaxErrorLoop)
+                break;
+            continue;
         }
         // 其余（未连接/非法句柄等）视为致命：上报并断开
         emit errorOccurred(QStringLiteral("PCAN 读取失败：%1").arg(statusText(st)));

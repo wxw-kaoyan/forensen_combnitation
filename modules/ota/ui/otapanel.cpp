@@ -162,10 +162,13 @@ OtaPanel::OtaPanel(QWidget *parent)
     auto *btnRow = new QHBoxLayout;
     m_startBtn = new QPushButton(QStringLiteral("开始升级"));
     m_versionBtn = new QPushButton(QStringLiteral("读取版本"));
+    m_connectBtn = new QPushButton(QStringLiteral("连接"));
+    m_connectBtn->setToolTip(QStringLiteral("打开串口并实时显示设备输出；再点一次断开"));
     m_cancelBtn = new QPushButton(QStringLiteral("取消"));
     m_cancelBtn->setEnabled(false);
     btnRow->addWidget(m_startBtn);
     btnRow->addWidget(m_versionBtn);
+    btnRow->addWidget(m_connectBtn);
     btnRow->addWidget(m_cancelBtn);
     btnRow->addStretch();
     root->addLayout(btnRow);
@@ -191,6 +194,7 @@ OtaPanel::OtaPanel(QWidget *parent)
             this, &OtaPanel::onLinkModeChanged);
     connect(m_startBtn, &QPushButton::clicked, this, &OtaPanel::onStart);
     connect(m_versionBtn, &QPushButton::clicked, this, &OtaPanel::onReadVersion);
+    connect(m_connectBtn, &QPushButton::clicked, this, &OtaPanel::onConnect);
     connect(m_cancelBtn, &QPushButton::clicked, this, &OtaPanel::onCancel);
 
     refreshPorts();
@@ -248,6 +252,7 @@ void OtaPanel::onLinkModeChanged(int index)
     }
     // 读取版本只走串口的 AT 通道
     m_versionBtn->setEnabled(serial && m_worker == nullptr);
+    m_connectBtn->setEnabled(serial && m_worker == nullptr);
 }
 
 void OtaPanel::onBrowseFirmware()
@@ -298,9 +303,13 @@ void OtaPanel::setRunning(bool running)
     m_allowNoCrcCheck->setEnabled(!running);
     m_autoResetCheck->setEnabled(!running);
     m_startBtn->setEnabled(!running);
-    m_versionBtn->setEnabled(!running && m_linkCombo->currentData().toInt()
-                                          == int(OtaWorker::Transport::Serial));
-    m_cancelBtn->setEnabled(running);
+    const bool serial = (m_linkCombo->currentData().toInt() == int(OtaWorker::Transport::Serial));
+    m_versionBtn->setEnabled(!running && serial);
+    // 连接模式下按钮变成「断开」并保持可用；非连接模式按未运行 + 串口启用
+    m_connectBtn->setEnabled(serial && (!running || m_connectMode));
+    m_connectBtn->setText((running && m_connectMode) ? QStringLiteral("断开")
+                                                      : QStringLiteral("连接"));
+    m_cancelBtn->setEnabled(running && !m_connectMode);
 }
 
 void OtaPanel::onStart()
@@ -313,13 +322,25 @@ void OtaPanel::onReadVersion()
     startWorker(true);
 }
 
-void OtaPanel::startWorker(bool versionOnly)
+void OtaPanel::onConnect()
+{
+    if (m_worker && m_connectMode) {
+        // 已连接：再点一次 = 断开
+        appendLog(QStringLiteral("断开串口连接..."));
+        QMetaObject::invokeMethod(m_worker, &OtaWorker::cancel, Qt::QueuedConnection);
+        return;
+    }
+    startWorker(false, true);
+}
+
+void OtaPanel::startWorker(bool versionOnly, bool connectOnly)
 {
     if (m_worker)
         return;
 
     OtaWorker::Config cfg;
     cfg.versionOnly = versionOnly;
+    cfg.connectOnly = connectOnly;
     cfg.autoReset = m_autoResetCheck->isChecked();
     cfg.allowNoNameCrc   = m_allowNoCrcCheck->isChecked();
 
@@ -340,9 +361,9 @@ void OtaPanel::startWorker(bool versionOnly)
         }
         cfg.appBaud = baud;
     } else {
-        if (versionOnly) {
+        if (versionOnly || connectOnly) {
             QMessageBox::warning(this, QStringLiteral("提示"),
-                                 QStringLiteral("读取版本仅支持串口链路。"));
+                                 QStringLiteral("读取版本 / 连接仅支持串口链路。"));
             return;
         }
         const bool isFd = (m_linkCombo->currentData().toInt() == int(OtaWorker::Transport::CanFd));
@@ -367,7 +388,7 @@ void OtaPanel::startWorker(bool versionOnly)
         }
     }
 
-    if (!versionOnly) {
+    if (!versionOnly && !connectOnly) {
         const QString fw = m_fwEdit->text().trimmed();
         if (fw.isEmpty()) {
             QMessageBox::warning(this, QStringLiteral("提示"),
@@ -394,6 +415,7 @@ void OtaPanel::startWorker(bool versionOnly)
 
     m_logEdit->clear();
     m_progress->setValue(0);
+    m_connectMode = connectOnly;
     setRunning(true);
     m_workerThread->start();
 }
@@ -440,16 +462,21 @@ void OtaPanel::onPhaseChanged(OtaWorker::Phase phase, const QString &text)
 
 void OtaPanel::onFinished(bool success, const QString &summary)
 {
+    const bool wasConnect = m_connectMode;
+    m_connectMode = false;
     setRunning(false);
     const QString ts = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss"));
     if (success) {
         m_phaseLabel->setText(QStringLiteral("✓ %1").arg(summary));
         m_logEdit->append(QStringLiteral("[%1] ✓ %2").arg(ts, summary));
-        QMessageBox::information(this, QStringLiteral("升级完成"), summary);
+        // 连接/断开不弹完成提示框，日志里已经能看到
+        if (!wasConnect)
+            QMessageBox::information(this, QStringLiteral("升级完成"), summary);
     } else {
         m_phaseLabel->setText(QStringLiteral("✗ %1").arg(summary));
         m_logEdit->append(QStringLiteral("[%1] ✗ %2").arg(ts, summary));
-        QMessageBox::warning(this, QStringLiteral("升级失败"), summary);
+        QMessageBox::warning(this, wasConnect ? QStringLiteral("连接失败")
+                                              : QStringLiteral("升级失败"), summary);
     }
     m_worker = nullptr;
     m_workerThread = nullptr;

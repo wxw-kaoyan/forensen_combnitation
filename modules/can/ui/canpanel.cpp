@@ -141,6 +141,12 @@ QString formatParsedDisplay(const ParsedFrame &f)
             .arg(v.vn, 0, 'f', 3).arg(v.ve, 0, 'f', 3)
             .arg(v.vd, 0, 'f', 3).arg(v.gspeed, 0, 'f', 3);
     }
+    case ProtocolID::Tx_Diag: {
+        const auto &d = f.txDiag;
+        return QStringLiteral("PPS差 %1 ms  BESTPOS差 %2 ms  BESTVEL差 %3 ms  主任务波动 %4")
+            .arg(d.ppsDiffMs).arg(d.bestposDiffMs)
+            .arg(d.bestvelDiffMs).arg(d.mainCycleJitter);
+    }
     default:
         return QString();
     }
@@ -187,15 +193,27 @@ CanPanel::CanPanel(QWidget *parent)
     m_refreshTimer = new QTimer(this);
     connect(m_refreshTimer, &QTimer::timeout, this, &CanPanel::flushPendingRows);
     m_refreshTimer->start(100);
+
+    // 保存写缓冲的定时落盘（实际保存时才启动）
+    m_saveFlushTimer = new QTimer(this);
+    m_saveFlushTimer->setInterval(kSaveFlushMs);
+    connect(m_saveFlushTimer, &QTimer::timeout, this, [this]() {
+        if (m_saving && !flushSaveBuffer())
+            stopSavingWithError(m_saveLastError);
+    });
 }
 
 CanPanel::~CanPanel()
 {
+    // 先停工作线程（不再产生新帧），再刷完写缓冲并关文件，避免尾部数据丢失
+    stopWorker();
+    if (m_saveFlushTimer)
+        m_saveFlushTimer->stop();
+    flushSaveBuffer();
     if (m_saveFile.isOpen()) {
         m_saveFile.flush();
         m_saveFile.close();
     }
-    stopWorker();
 }
 
 void CanPanel::buildUi()
@@ -776,13 +794,26 @@ void CanPanel::onClearRx()
 void CanPanel::onSaveClicked()
 {
     if (m_saving) {
+        const bool ok = flushSaveBuffer();
         m_saving = false;
+        if (m_saveFlushTimer)
+            m_saveFlushTimer->stop();
+        m_saveBuf.clear();
         if (m_saveFile.isOpen()) {
             m_saveFile.flush();
             m_saveFile.close();
         }
         m_saveBtn->setText(QStringLiteral("保存"));
-        appendLog(QStringLiteral("已停止保存，共写入 %1 帧").arg(m_saveFrames));
+        if (!ok) {
+            const QString err = m_saveLastError;
+            appendLog(QStringLiteral("[错误] 保存失败已停止（已写入 %1 帧）：%2")
+                          .arg(m_saveFrames).arg(err));
+            QMessageBox::warning(this, QStringLiteral("保存失败"),
+                                 QStringLiteral("写入文件失败，已停止保存。\n%1\n已写入 %2 帧")
+                                     .arg(err).arg(m_saveFrames));
+        } else {
+            appendLog(QStringLiteral("已停止保存，共写入 %1 帧").arg(m_saveFrames));
+        }
         return;
     }
 
@@ -801,22 +832,72 @@ void CanPanel::onSaveClicked()
         return;
     }
 
-    // UTF-8 BOM，避免 Excel 打开中文表头乱码
-    m_saveFile.write("\xEF\xBB\xBF");
-    m_saveFile.write("相对时间(s),设备时间戳(us),ID,帧类型,长度,数据(hex)\r\n");
+    // UTF-8 BOM + 表头；写不进去直接报错退出，避免后面误以为在正常保存
+    const QByteArray header = QByteArray("\xEF\xBB\xBF")
+        + QByteArray("相对时间(s),设备时间戳(us),ID,帧类型,长度,数据(hex)\r\n");
+    if (m_saveFile.write(header) != header.size() || !m_saveFile.flush()) {
+        const QString err = m_saveFile.errorString();
+        m_saveFile.close();
+        QMessageBox::warning(this, QStringLiteral("保存"),
+                             QStringLiteral("无法写入文件: %1").arg(err));
+        return;
+    }
 
     m_saving = true;
+    m_saveBuf.clear();
+    m_saveLastError.clear();
     m_saveFrames = 0;
     m_saveFirstTs = 0;
+    m_saveFlushTimer->start();
     m_saveBtn->setText(QStringLiteral("停止保存"));
     appendLog(QStringLiteral("开始保存到 %1").arg(path));
 }
 
-// 写入一帧原始数据到当前保存文件
+// 把写缓冲落盘；成功返回 true，失败记录错误信息并返回 false（由调用方决定停止保存）
+bool CanPanel::flushSaveBuffer()
+{
+    if (m_saveBuf.isEmpty())
+        return true;
+    if (!m_saveFile.isOpen()) {
+        m_saveBuf.clear();
+        m_saveLastError = QStringLiteral("文件未打开");
+        return false;
+    }
+    const qint64 written = m_saveFile.write(m_saveBuf);
+    const bool ok = (written == m_saveBuf.size()) && m_saveFile.flush();
+    if (!ok) {
+        m_saveLastError = m_saveFile.errorString();
+        m_saveBuf.clear();
+        return false;
+    }
+    m_saveBuf.clear();
+    return true;
+}
+
+// 写失败时停止保存并提示
+void CanPanel::stopSavingWithError(const QString &why)
+{
+    m_saving = false;
+    if (m_saveFlushTimer)
+        m_saveFlushTimer->stop();
+    m_saveBuf.clear();
+    if (m_saveFile.isOpen()) {
+        m_saveFile.flush();
+        m_saveFile.close();
+    }
+    m_saveBtn->setText(QStringLiteral("保存"));
+    appendLog(QStringLiteral("[错误] 保存失败已停止（已写入 %1 帧）：%2")
+                  .arg(m_saveFrames).arg(why));
+    QMessageBox::warning(this, QStringLiteral("保存失败"),
+                         QStringLiteral("写入文件失败，已停止保存。\n%1\n已写入 %2 帧")
+                             .arg(why).arg(m_saveFrames));
+}
+
+// 写入一帧原始数据到当前保存文件（先追加到写缓冲，批量落盘）
 void CanPanel::writeSaveFrame(quint32 id, const QByteArray &data,
                               quint8 msgType, quint64 timestampUs)
 {
-    if (!m_saveFile.isOpen())
+    if (!m_saving || !m_saveFile.isOpen())
         return;
     if (m_saveFirstTs == 0)
         m_saveFirstTs = timestampUs;
@@ -840,9 +921,12 @@ void CanPanel::writeSaveFrame(quint32 id, const QByteArray &data,
     const QString row = QStringLiteral("%1,%2,%3,%4,%5,%6\r\n")
         .arg(t, 0, 'f', 6).arg(timestampUs).arg(idText).arg(type)
         .arg(data.size()).arg(hex);
-    m_saveFile.write(row.toUtf8());
-    m_saveFile.flush();
+    m_saveBuf.append(row.toUtf8());
     ++m_saveFrames;
+    if (m_saveBuf.size() >= kSaveBatchBytes) {
+        if (!flushSaveBuffer())
+            stopSavingWithError(m_saveLastError);
+    }
 }
 
 void CanPanel::loadQuickCommands()

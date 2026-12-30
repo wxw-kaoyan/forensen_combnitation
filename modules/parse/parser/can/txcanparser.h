@@ -22,7 +22,7 @@
 //      47.364275 1  19FFCDC4x       Rx   d 8 00 00 01 00 FF FF 00 00
 //      └时间(s)   └通道 └帧ID(x=扩展) └方向 └d └长度 └数据字节
 //
-//  七组扩展帧（小端 int16/int32）：
+//  八组扩展帧（小端 int16/int32/uint16）：
 //    表9  姿态    横滚/俯仰/航向/航迹      deg*100
 //    表10 陀螺    gyro x/y/z + 预留        deg/s*52.0127
 //    表11 加表    accel x/y/z + 状态位      g*3276.8
@@ -30,6 +30,7 @@
 //    表13 纬度/经度                        deg/1e7 (int32)
 //    表14 高程/周内秒                      1e-7 (int32)
 //    表15 北/东/地速度 + 地速              cm/s
+//    表16 通用数据流 PPS/BESTPOS/BESTVEL 到达时间差 + 主任务周期波动 (uint16, ms)
 //
 //  ⚠ 29 位扩展帧 ID 整体不固定（不同设备/固件都会变），因此不按 ID 分帧。
 //  改为：按 ID 分组 → 用帧内容特征判定该组属于哪张表 → 解码。
@@ -108,6 +109,7 @@ public:
             case ProtocolID::Tx_Pos:    f.txPos    = decodePos(r.d, r.ts);    break;
             case ProtocolID::Tx_Height: f.txHeight = decodeHeight(r.d, r.ts); break;
             case ProtocolID::Tx_Vel:    f.txVel    = decodeVel(r.d, r.ts);    break;
+            case ProtocolID::Tx_Diag:   f.txDiag   = decodeDiag(r.d, r.ts);   break;
             default: continue;
             }
             f.protocol = typeMap.value(r.id);
@@ -153,6 +155,9 @@ public:
             return QStringLiteral(
                 "时间(s),CAN ID,北向速度(m/s),东向速度(m/s),地向速度(m/s),地速(m/s),"
                 "raw_n,raw_e,raw_d,raw_g\n");
+        case ProtocolID::Tx_Diag:
+            return QStringLiteral(
+                "时间(s),CAN ID,PPS到达时间差(ms),BESTPOS到达时间差(ms),BESTVEL到达时间差(ms),主任务周期波动指标\n");
         default:
             return {};
         }
@@ -224,6 +229,14 @@ public:
                 .arg(d.vn, 0, 'f', 3).arg(d.ve, 0, 'f', 3)
                 .arg(d.vd, 0, 'f', 3).arg(d.gspeed, 0, 'f', 3)
                 .arg(d.raw[0]).arg(d.raw[1]).arg(d.raw[2]).arg(d.raw[3]);
+        }
+        case ProtocolID::Tx_Diag: {
+            const auto &d = f.txDiag;
+            return QStringLiteral("%1,0x%2,%3,%4,%5,%6\n")
+                .arg(d.ascTime, 0, 'f', 6)
+                .arg(f.canId, 0, 16)
+                .arg(d.ppsDiffMs).arg(d.bestposDiffMs)
+                .arg(d.bestvelDiffMs).arg(d.mainCycleJitter);
         }
         default:
             return {};
@@ -302,6 +315,7 @@ private:
         if (isTxAccelCanId(id)) return ProtocolID::Tx_Accel;
         if (isTxVelCanId(id))   return ProtocolID::Tx_Vel;
         if (isTxPosCanId(id))   return ProtocolID::Tx_Pos;
+        if (isTxDiagCanId(id))  return ProtocolID::Tx_Diag;
         return ProtocolID::Unknown;
     }
 
@@ -352,6 +366,9 @@ private:
     {
         const int n = g.size();
         if (n < 2) return ProtocolID::Unknown;
+
+        // 0) 表16 ID 前缀固定 0x19D1FF → 通用数据流（4 个 uint16 无显著内容特征，直接按 ID 判定）
+        if (isTxDiagCanId(g.first().id)) return ProtocolID::Tx_Diag;
 
         // 均匀抽样，最多约 400 帧
         const int step = qMax(1, n / 400);
@@ -466,6 +483,7 @@ public:
         if (grp == kTxVelCanIdBase)   return ProtocolID::Tx_Vel;
         if (grp == kTxPosCanIdBase)
             return (addr == 0x9B) ? ProtocolID::Tx_Height : ProtocolID::Tx_Pos;
+        if (grp == kTxDiagCanIdBase)  return ProtocolID::Tx_Diag;
         return ProtocolID::Unknown;
     }
 
@@ -480,6 +498,7 @@ public:
         case ProtocolID::Tx_Pos:    f.txPos    = decodePos(d, ts);    return true;
         case ProtocolID::Tx_Height: f.txHeight = decodeHeight(d, ts); return true;
         case ProtocolID::Tx_Vel:    f.txVel    = decodeVel(d, ts);    return true;
+        case ProtocolID::Tx_Diag:   f.txDiag   = decodeDiag(d, ts);   return true;
         default:                    return false;
         }
     }
@@ -574,6 +593,19 @@ public:
         v.ve     = v.raw[1] / 100.0;
         v.vd     = v.raw[2] / 100.0;
         v.gspeed = v.raw[3] / 100.0;
+        return v;
+    }
+
+    // 表16 通用数据流：PPS/BESTPOS/BESTVEL 到达时间差 + 主任务周期波动指标 (uint16, ms)
+    static TxDiagData decodeDiag(const uint8_t d[8], double ts)
+    {
+        TxDiagData v;
+        std::memset(&v, 0, sizeof(v));
+        v.ascTime         = ts;
+        v.ppsDiffMs       = u16(d);
+        v.bestposDiffMs   = u16(d + 2);
+        v.bestvelDiffMs   = u16(d + 4);
+        v.mainCycleJitter = u16(d + 6);
         return v;
     }
 };

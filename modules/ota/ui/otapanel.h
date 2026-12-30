@@ -31,6 +31,7 @@ private slots:
     void onLinkModeChanged(int index);
     void onStart();
     void onReadVersion();
+    void onConnect();
     void onCancel();
     void appendLog(const QString &msg);
     void onVersionRead(const QString &raw);
@@ -38,7 +39,7 @@ private slots:
     void onFinished(bool success, const QString &summary);
 
 private:
-    void startWorker(bool versionOnly);
+    void startWorker(bool versionOnly, bool connectOnly = false);
     void setRunning(bool running);
     void updateFirmwareInfo(const QString &path);
 
@@ -68,7 +69,9 @@ private:
     QCheckBox   *m_autoResetCheck = nullptr;
     QPushButton *m_startBtn    = nullptr;
     QPushButton *m_versionBtn  = nullptr;
+    QPushButton *m_connectBtn  = nullptr;   // 连接/断开串口（实时看设备输出）
     QPushButton *m_cancelBtn   = nullptr;
+    bool         m_connectMode = false;     // 当前 worker 是否为「连接」模式
     QProgressBar*m_progress    = nullptr;
     QLabel      *m_phaseLabel  = nullptr;
     QLabel      *m_versionLabel= nullptr;

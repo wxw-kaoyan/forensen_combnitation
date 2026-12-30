@@ -40,9 +40,7 @@ constexpr uint32_t kCanFdScanTxId = 0x631;   // 扩展帧，内容 55 2D FF FF F
 constexpr uint32_t kCanFdScanRxId = 0x531;   // 扩展帧，AA 2D + float node_id + ID_H ID_L
 constexpr uint32_t kCanFdOtaIdBase = 0x202;  // OTA ID = 0x202 + 子节点ID
 
-// ── AT / 文本指令（进 BL 前后用于压停/恢复设备主动输出、读版本）──
-constexpr char kCmdSetNo[]   = "AT+SETNO\r\n";        // 让设备停止主动输出
-constexpr char kCmdSetYes[]  = "AT+SETYES\r\n";       // 恢复设备主动输出
+// ── 文本指令（读版本 / Bootloader 停留指令）──
 constexpr char kCmdVersion[] = "AT+VERSION\r\n";      // 读版本（应答原样返回，不解析）
 constexpr char kCmdStay[]    = "HC32MCU_FORSENSE";    // HC32 串口/CAN Bootloader 停留指令
 constexpr char kCmdStayGd32[] = "GD32MCU_FORSENSE";   // GD32 CANFD Bootloader 停留指令
@@ -57,7 +55,9 @@ uint32_t crc32File(const QString &path, QString *err = nullptr);
 QByteArray buildLongCmd(uint16_t cmd);                       // 34B 长命令，参数全 0
 QByteArray buildDataFrame(uint32_t offset, uint16_t size,
                           const uint8_t *data);              // 81B 数据帧
-QByteArray buildEnterBootCmd();                               // 34B 进 Bootloader 固定帧（id=0x88BB）
+QByteArray buildEnterPreCmd();                                // 34B 进 BL 前置指令（id=0x0078，不发它新固件不响应 0x88BB）
+QByteArray buildEnterBootCmd();                               // 34B 进 Bootloader 固定帧（id=0x88BB，参数 A）
+QByteArray buildEnterBootCmdAlt();                            // 34B 进 Bootloader 固定帧（id=0x88BB，参数 B）
 
 // 从固件文件名提取 "#CRC<十进制>" 中的 CRC32；未找到返回 0
 uint32_t extractCrcFromFileName(const QString &fileName);

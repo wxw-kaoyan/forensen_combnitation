@@ -16,13 +16,9 @@ class PcanConnection;
 //  OtaWorker — OTA 升级控制状态机（工作线程内运行）
 //
 //  两种链路：
-//    · Serial：已实现。流程移植自量产版 C++ SDK（linux_uart_ota/C++），
-//      与旧参照版的差别在于「AT 通道压制/恢复、进 BL 覆盖复位窗口」：
-//        读升级前版本 → 发进 BL 指令
-//        → 盲发停留指令覆盖软复位窗口 → 同步
-//        → 擦除 → 64B/块烧写 → CRC 校验(不一致才整轮重试) → 无条件重启
-//        → 读升级后版本 → AT+SETYES 恢复设备主动输出。
-//      升级是否成功以 CRC 读回比对为准，读版本只作参考。
+//    · Serial：已实现。流程如下（不使用 AT+SETNO、不读版本）：
+//        进 BL 指令 → 盲发停留指令覆盖软复位窗口 → 同步
+//        → 擦除 → 64B/块烧写 → CRC 校验(不一致才整轮重试) → 重启。
 //    · Can：已实现。协议帧与串口相同（55 AA / AA 55），通过 CAN 报文
 //      （默认 ID 0x64，标准帧）按 8 字节/帧切片传输：
 //        进 BL 固定帧 ×3 + 等 2s → 停留指令字符串 ×10（50ms）
@@ -67,6 +63,8 @@ public:
 
         // 只读取版本，不擦写（UI「读取版本」按钮用；仅串口链路）
         bool    versionOnly = false;
+        // 只测试串口连接（UI「连接」按钮用）：打开串口、等设备数据，不升级、不发指令
+        bool    connectOnly = false;
     };
 
     explicit OtaWorker(QObject *parent = nullptr);
@@ -112,8 +110,7 @@ private:
     void feedRxByte(uint8_t b);
     void clearAcks() { m_ackOk = m_gotCrcAck = m_gotOffsetAck = false; }
 
-    // ── 串口：AT 通道与版本读取 ──
-    bool atPrepareChannel();                 // 连发 AT+SETNO 压停设备主动输出
+    // ── 串口：版本读取（仅 UI「读取版本」按钮用）──
     bool readVersionInternal(int windowMs, QString *out);
 
     // ── 串口：升级流程 ──
@@ -130,6 +127,7 @@ private:
 
     void runSerialUpgrade();
     void runReadVersionOnly();
+    void runConnectTest();
     void runCanUpgrade();
 
     // ── CAN / CANFD 升级流程（原极 CAN/CANFD OTA）──
@@ -155,7 +153,6 @@ private:
 
     // 波特率 / 通道状态
     int      m_appBaud = OtaProtocol::kBootBaud;  // 用户指定的串口波特率
-    bool     m_setNoOk = false;  // 最近一次 AT+SETNO 是否成功压停数据流
     QString  m_versionBuf;
 
     // 原始接收缓冲（AT 应答 / 静默判定）；同时喂给 ACK 状态机

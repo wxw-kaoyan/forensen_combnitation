@@ -1037,6 +1037,17 @@ static QList<FieldDescriptor> txVelFields()
     };
 }
 
+static QList<FieldDescriptor> txDiagFields()
+{
+    return {
+        {"时间(s)",              [](const ParsedFrame &f) { return QString::number(f.txDiag.ascTime, 'f', 6); }},
+        {"PPS到达时间差(ms)",    [](const ParsedFrame &f) { return QString::number(f.txDiag.ppsDiffMs); }},
+        {"BESTPOS到达时间差(ms)",[](const ParsedFrame &f) { return QString::number(f.txDiag.bestposDiffMs); }},
+        {"BESTVEL到达时间差(ms)",[](const ParsedFrame &f) { return QString::number(f.txDiag.bestvelDiffMs); }},
+        {"主任务周期波动指标",    [](const ParsedFrame &f) { return QString::number(f.txDiag.mainCycleJitter); }},
+    };
+}
+
 static const ProtocolDescriptor kTxAttDescriptor = {
     QStringLiteral("原极CAN-姿态"),
     ProtocolID::Tx_Att,
@@ -1093,6 +1104,14 @@ static const ProtocolDescriptor kTxVelDescriptor = {
     {}, {}, txVelFields(),
 };
 
+static const ProtocolDescriptor kTxDiagDescriptor = {
+    QStringLiteral("原极CAN-周期诊断"),
+    ProtocolID::Tx_Diag,
+    false,
+    QStringLiteral("时间(s),帧ID,PPS到达时间差(ms),BESTPOS到达时间差(ms),BESTVEL到达时间差(ms),主任务周期波动指标\n"),
+    {}, {}, txDiagFields(),
+};
+
 // 仅用于字段/CSV 查询的协议（解析走各自专用解析器，不出现在下拉框）
 static const QList<ProtocolDescriptor> &queryOnlyDescriptors()
 {
@@ -1101,7 +1120,7 @@ static const QList<ProtocolDescriptor> &queryOnlyDescriptors()
         kLsNavImuDescriptor, kLsNavGpsDescriptor, kLsNavParamDescriptor, kLsImuLogDescriptor,
         kNovatelBestPosDescriptor, kNovatelPsrVelDescriptor, kA3ImuDescriptor,
         kTxAttDescriptor, kTxGyroDescriptor, kTxAccelDescriptor, kTxSecDescriptor,
-        kTxPosDescriptor, kTxHeightDescriptor, kTxVelDescriptor,
+        kTxPosDescriptor, kTxHeightDescriptor, kTxVelDescriptor, kTxDiagDescriptor,
     };
     return list;
 }

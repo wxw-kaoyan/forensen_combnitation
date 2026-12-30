@@ -68,6 +68,7 @@ enum class ProtocolID : uint16_t {
     Tx_Pos           = 0xCD0D,  // 同星/原极 CAN 扩展帧 经纬度 (0x19CCFFxx, deg/1e7, int32)
     Tx_Height        = 0xCD0E,  // 同星/原极 CAN 扩展帧 高程+周内秒 (0x19CCFF9B, /1000, int32)
     Tx_Vel           = 0xCD0F,  // 同星/原极 CAN 扩展帧 速度 (0x19FFD2xx, cm/s)
+    Tx_Diag          = 0xCD14,  // 同星/原极 CAN 扩展帧 表16 通用数据流 (0x19D1FFxx, 4×uint16)
     // ── IM19 惯性模组串口协议（《IM19 使用手册》3.1）──
     //    统一帧头 'f''m''i' + 类型字符，帧尾 'e''d'，小端，累加和校验
     Im19_Mems        = 0xCD10,  // 'm' MEMS 原始数据 100Hz   (52B 帧, 校验 1~48 字节)
@@ -136,17 +137,19 @@ static constexpr uint32_t kTxGyroCanIdBase    = 0x19FFCD00u;  // 表10 陀螺
 static constexpr uint32_t kTxAccelCanIdBase   = 0x19FFCE00u;  // 表11/表12 加表 或 周内秒(按设备地址区分)
 static constexpr uint32_t kTxVelCanIdBase     = 0x19FFD200u;  // 表15 速度
 static constexpr uint32_t kTxPosCanIdBase     = 0x19CCFF00u;  // 表13/表14 经纬度 或 高程(按设备地址区分)
+static constexpr uint32_t kTxDiagCanIdBase    = 0x19D1FF00u;  // 表16 通用数据流（PPS/BESTPOS/BESTVEL 到达时间差+主任务周期波动）
 
 inline bool isTxAttCanId(uint32_t canId)   { return (canId & kTxCanIdMask) == kTxAttCanIdBase; }
 inline bool isTxGyroCanId(uint32_t canId)  { return (canId & kTxCanIdMask) == kTxGyroCanIdBase; }
 inline bool isTxAccelCanId(uint32_t canId) { return (canId & kTxCanIdMask) == kTxAccelCanIdBase; }
 inline bool isTxVelCanId(uint32_t canId)   { return (canId & kTxCanIdMask) == kTxVelCanIdBase; }
 inline bool isTxPosCanId(uint32_t canId)   { return (canId & kTxCanIdMask) == kTxPosCanIdBase; }
+inline bool isTxDiagCanId(uint32_t canId)  { return (canId & kTxCanIdMask) == kTxDiagCanIdBase; }
 
-// 同星/原极 CAN 七组（姿态/陀螺/加表/秒标志/经纬度/高程/速度）
+// 同星/原极 CAN 八组（姿态/陀螺/加表/秒标志/经纬度/高程/速度/通用数据流）
 inline bool isTxProtocol(ProtocolID pid) {
     uint16_t v = static_cast<uint16_t>(pid);
-    return v >= 0xCD09 && v <= 0xCD0F;
+    return (v >= 0xCD09 && v <= 0xCD0F) || v == 0xCD14;
 }
 
 // IM19 惯性模组四路输出（MEMS / GNSS / NAVI 二进制 / NAVI 字符）
@@ -384,6 +387,7 @@ inline const char* protocolName(ProtocolID pid) {
         case ProtocolID::Tx_Pos:          return "CAN-经纬度(0x19CCFFxx)";
         case ProtocolID::Tx_Height:       return "CAN-高程(0x19CCFF9B)";
         case ProtocolID::Tx_Vel:          return "CAN-速度(0x19FFD2xx)";
+        case ProtocolID::Tx_Diag:         return "CAN-周期诊断(0x19D1FFxx)";
         case ProtocolID::Im19_Mems:       return "IM19-MEMS(m)";
         case ProtocolID::Im19_Gnss:       return "IM19-GNSS(g)";
         case ProtocolID::Im19_Navi:       return "IM19-NAVI(n)";
@@ -749,7 +753,7 @@ struct DebugImuData {
     float    gyro[3];       // 陀螺 X/Y/Z (deg/s)
     float    accel[3];      // 加表 X/Y/Z (g)
     float    temperature;   // IMU 温度 (C)
-    uint32_t status;        // 初始化状态
+    uint32_t status;        // 状态标志（文档标注未用默认 0，实测非 0，含义待确认）
     float    att_ahrs[3];   // AHRS 姿态 (横滚/俯仰/航向, deg)
     float    att[3];        // 组合导航姿态 (横滚/俯仰/航向, deg)
     float    vel[3];        // 组合导航速度 (北/东/地, m/s)
@@ -760,11 +764,11 @@ struct DebugImuData {
 struct DebugGpsData {
     uint32_t itow;          // GPS 周内秒(ms)
     uint16_t week_num;      // GPS 周
-    uint32_t pps_time_ms;   // PPS 触发时刻（设备本地 ms 时钟，在最近一次 PPS 边沿锁存）
+    uint32_t pps_time_us;   // PPS 触发时刻（设备本地 us 微秒时钟，在最近一次 PPS 边沿锁存）
     uint32_t revc_time_ms;  // 数据接收时刻（设备本地 ms 时钟）
-    uint8_t  fixtype;       // 定位状态
+    uint8_t  fixtype;       // 定位类型（0=无定位；50/49/48/18/14/12=单点/差分/RTK固定解等）
     uint8_t  numSV;         // 参与解算星数
-    uint8_t  multiSVs;      // 双频星数
+    uint8_t  multiSVs;      // 多系统卫星数
     int32_t  lat;           // 纬度 deg*1e7
     int32_t  lon;           // 经度 deg*1e7
     int32_t  alt;           // 海拔 mm
@@ -773,11 +777,11 @@ struct DebugGpsData {
     float    vd;            // 地向速度 m/s
     float    gspeed;        // 地速 m/s
     float    headMot;       // 运动航向 deg
-    int16_t  p_hacc;        // 水平位置精度
-    int16_t  p_vacc;        // 垂直位置精度
-    int16_t  v_hacc;        // 水平速度精度
-    int16_t  v_vacc;        // 垂直速度精度
-    uint16_t diff_age;      // 差分龄期
+    int16_t  p_hacc;        // 水平位置精度 (cm，本地系距离标准差，来自接收机协方差/QR)
+    int16_t  p_vacc;        // 垂直位置精度 (cm)
+    int16_t  v_hacc;        // 水平速度精度 (cm/s)
+    int16_t  v_vacc;        // 垂直速度精度 (cm/s)
+    uint16_t diff_age;      // RTK 差分延时
 };
 
 // 0x53 双天线 RTK (24B)
@@ -800,7 +804,7 @@ struct DebugOdData {
     int16_t  vel_bl_cm_s;   // 后左轮速 (cm/s)
     int16_t  vel_br_cm_s;   // 后右轮速 (cm/s)
     uint8_t  gear;          // 挡位
-    int16_t  steer_angle;   // 转向角
+    int16_t  steer_angle;   // 方向盘转角
 };
 
 // 0x55 卡尔曼滤波调试量 (172B)
@@ -810,15 +814,19 @@ struct DebugKfData {
     float    innov[6];      // 量测新息（NED 北东地）：innov[0..2]=速度新息(北,东,地, m/s)，
                            // innov[3..5]=位置新息(北,东,地, m)，均相对 0x52 GNSS 观测
     uint16_t od_k;          // 里程计刻度
-    int16_t  inst_pitch;    // 安装俯仰 (单位 0.001 deg)
-    int16_t  inst_yaw;      // 安装航向 (单位 0.001 deg)
-    float    time_residual; // 时间残差 (IMU-GNSS 时间同步偏差, 秒, 可正可负)
-    uint32_t task_period;   // 任务周期 (当前固件恒为 0, 预留)
-    uint32_t cpu_usage;     // CPU 占用 (当前固件恒为 0, 预留)
-    uint16_t RK_p[3];       // 位置量测噪声
-    uint16_t Rk_v[3];       // 速度量测噪声
-    uint16_t Rk_b[3];       // 零偏量测噪声
-    uint32_t rev[4];        // 版本/预留
+    int16_t  inst_pitch;    // 安装俯仰角 (单位 0.001 deg)
+    int16_t  inst_yaw;      // 安装航向角 (单位 0.001 deg)
+    float    time_consume;  // 算法耗时（文档定义；旧注释误标为时间残差）
+    uint32_t task_period;   // 任务周期
+    uint32_t cpu_usage;     // CPU 占用率
+    uint16_t RK_p[3];       // 位置量测噪声协方差
+    uint16_t Rk_v[3];       // 速度量测噪声协方差
+    uint16_t Rk_b[3];       // 零偏量测噪声协方差
+    float    gzscale;          // 陀螺 Z 轴标度因数
+    int16_t  lever_arm_est[3]; // 杆臂估计 X/Y/Z (mm)
+    int16_t  lever_armaccuracy;// 杆臂精度 (mm，以 P 计算)
+    uint8_t  nav_status;       // 导航状态: 0未初始化/1收敛中/2精度优/3精度稍差/4精度差/99异常
+    uint8_t  rev[3];           // [0]=rtk_status(1&3) [1]=vel_status(1&3) [2]预留
 };
 
 // 0x56 固定参数 (140B)
@@ -1471,6 +1479,20 @@ struct TxVelData {
     int16_t  raw[4];     // 原始值 (cm/s)
 };
 
+// ════════════════════════════════════════════════════════════════
+//  同星/原极 CAN 扩展帧 — 表16 通用数据流 (0x19D1FFxx, payload 8B)
+//  字节布局: [1..2]PPS到达时间差 [3..4]BESTPOS到达时间差
+//            [5..6]BESTVEL到达时间差 [7..8]主任务周期波动指标
+//  四个字段均为 uint16 小端，前三个单位 ms，用于排查板卡报文周期及稳定性
+// ════════════════════════════════════════════════════════════════
+struct TxDiagData {
+    double   ascTime;           // ASC 行首时间戳 (s, 相对录制起点)
+    uint16_t ppsDiffMs;         // PPS 信号到达时间差值 (ms)
+    uint16_t bestposDiffMs;     // BESTPOS 到达时间差值 (ms)
+    uint16_t bestvelDiffMs;     // BESTVEL 到达时间差值 (ms)
+    uint16_t mainCycleJitter;   // 主任务周期波动指标
+};
+
 // 诺瓦泰定位类型名称（posType，联适 DEBUG 流与本机 OEM 二进制共用同一张表）
 inline QString novatelPosTypeName(int32_t v)
 {
@@ -1568,6 +1590,7 @@ struct ParsedFrame {
         TxPosData          txPos;
         TxHeightData       txHeight;
         TxVelData          txVel;
+        TxDiagData         txDiag;
         Im19MemsData       im19Mems;
         Im19GnssData       im19Gnss;
         Im19NaviData       im19Navi;

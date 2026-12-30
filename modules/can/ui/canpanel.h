@@ -64,6 +64,8 @@ private:
                      quint64 timestampUs, const QString &parsedText);
     void writeSaveFrame(quint32 id, const QByteArray &data, quint8 msgType,
                         quint64 timestampUs);
+    bool flushSaveBuffer();
+    void stopSavingWithError(const QString &why);
     QString handleParsedFrame(quint32 id, const QByteArray &data, quint64 timestampUs,
                               quint64 *rowKey);
     void setConnectedState(bool connected);
@@ -144,6 +146,11 @@ private:
     bool    m_saving      = false;
     quint64 m_saveFirstTs = 0;    // 保存起始首帧设备时间戳（微秒）
     quint64 m_saveFrames  = 0;    // 本次保存已写入帧数
+    QByteArray m_saveBuf;         // 写缓冲：攒批落盘，避免每帧一次 I/O
+    QTimer *m_saveFlushTimer = nullptr;  // 保存期间定时把写缓冲刷到文件
+    QString m_saveLastError;      // 写失败时的错误信息
+    static constexpr int    kSaveFlushMs    = 100;         // 写缓冲最长滞留时间
+    static constexpr qint64 kSaveBatchBytes = 64 * 1024;   // 写缓冲批量落盘阈值
 
     quint64 m_firstTs   = 0;      // 首帧设备时间戳（微秒）
     quint64 m_rxCount   = 0;      // 累计接收帧数

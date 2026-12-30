@@ -566,7 +566,7 @@ void FrameParser::parseDebugGps(const uint8_t *p, DebugGpsData &out)
 {
     out.itow         = readU32LE(p + 0);
     out.week_num     = readU16LE(p + 4);
-    out.pps_time_ms  = readU32LE(p + 6);
+    out.pps_time_us  = readU32LE(p + 6);
     out.revc_time_ms = readU32LE(p + 10);
     out.fixtype      = p[14];
     out.numSV        = p[15];
@@ -617,13 +617,17 @@ void FrameParser::parseDebugKf(const uint8_t *p, DebugKfData &out)
     out.od_k        = readU16LE(p + 120);
     out.inst_pitch  = readI16LE(p + 122);
     out.inst_yaw    = readI16LE(p + 124);
-    out.time_residual = readFloatLE(p + 126);
+    out.time_consume = readFloatLE(p + 126);
     out.task_period   = readU32LE(p + 130);
     out.cpu_usage     = readU32LE(p + 134);
     for (int i = 0; i < 3; ++i) out.RK_p[i] = readU16LE(p + 138 + i * 2);
     for (int i = 0; i < 3; ++i) out.Rk_v[i] = readU16LE(p + 144 + i * 2);
     for (int i = 0; i < 3; ++i) out.Rk_b[i] = readU16LE(p + 150 + i * 2);
-    for (int i = 0; i < 4; ++i) out.rev[i]  = readU32LE(p + 156 + i * 4);
+    out.gzscale = readFloatLE(p + 156);
+    for (int i = 0; i < 3; ++i) out.lever_arm_est[i] = readI16LE(p + 160 + i * 2);
+    out.lever_armaccuracy = readI16LE(p + 166);
+    out.nav_status = p[168];
+    for (int i = 0; i < 3; ++i) out.rev[i] = p[169 + i];
 }
 
 void FrameParser::parseDebugParam(const uint8_t *p, DebugParamData &out)

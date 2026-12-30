@@ -18,6 +18,7 @@ const QList<ProtocolID> &CanParser::pidOrder()
         ProtocolID::LsImuLog,
         ProtocolID::Tx_Att, ProtocolID::Tx_Gyro, ProtocolID::Tx_Accel,
         ProtocolID::Tx_Sec, ProtocolID::Tx_Pos, ProtocolID::Tx_Height, ProtocolID::Tx_Vel,
+        ProtocolID::Tx_Diag,
         ProtocolID::A3_Imu
     };
     return order;
@@ -72,7 +73,8 @@ QString CanParser::csvHeaderFor(ProtocolID pid)
     case ProtocolID::Tx_Sec:
     case ProtocolID::Tx_Pos:
     case ProtocolID::Tx_Height:
-    case ProtocolID::Tx_Vel:     return TxCanParser::csvHeaderFor(pid);
+    case ProtocolID::Tx_Vel:
+    case ProtocolID::Tx_Diag:    return TxCanParser::csvHeaderFor(pid);
     default: return QString();
     }
 }
@@ -92,7 +94,8 @@ QString CanParser::formatFrameFor(ProtocolID pid, const ParsedFrame &f)
     case ProtocolID::Tx_Sec:
     case ProtocolID::Tx_Pos:
     case ProtocolID::Tx_Height:
-    case ProtocolID::Tx_Vel:     return TxCanParser::formatFrameFor(pid, f);
+    case ProtocolID::Tx_Vel:
+    case ProtocolID::Tx_Diag:    return TxCanParser::formatFrameFor(pid, f);
     default: return QString();
     }
 }
